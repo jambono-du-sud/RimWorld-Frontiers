@@ -28,3 +28,19 @@ An accepted proposal is not yet a game effect. Trade does not escrow or move ite
 5. Implement Pawn serialization and prisoner ownership transfer.
 6. Persist pending action state and add reconnect expiry/recovery.
 7. Test with two or more live RimWorld 1.6 clients over a LAN.
+
+
+## Native remote factions and settlements
+
+Each remote player is now represented locally by a distinct faction generated from
+`Frontiers_PlayerFaction` and a native RimWorld `Settlement` world object at the
+reported colony tile. The game component persists the player-ID/faction/settlement
+references, updates settlement names and positions from authoritative host snapshots,
+and removes the settlement when that peer's presence is removed. The faction identity
+is retained so reconnecting does not create duplicate factions. Legacy marker objects
+from earlier saves are cleaned up during world reconciliation.
+
+This is a world-map representation and faction identity layer only. It does not
+replicate the remote colony's map, pawns, buildings, stockpiles, work simulation or
+combat. A remote settlement must not yet be treated as an actual synchronized battle
+target or as a safe native trade endpoint.
