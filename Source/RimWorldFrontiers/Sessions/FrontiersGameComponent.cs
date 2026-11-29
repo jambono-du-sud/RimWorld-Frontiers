@@ -327,6 +327,7 @@ namespace RimWorldFrontiers.Sessions
 
         public void LeaveDuringPause()
         {
+            ClearSessionPause();
             SaveReconnectGame();
             Disconnect();
         }
@@ -334,6 +335,7 @@ namespace RimWorldFrontiers.Sessions
         private void PumpPauseTimer()
         {
             if (!sessionPaused || PauseRemainingSeconds > 0 || endSessionPending) return;
+            ClearSessionPause();
             SaveReconnectGame();
             if (isHost && host != null)
             {
@@ -530,6 +532,7 @@ namespace RimWorldFrontiers.Sessions
                     }
                     else if (packet.Type == "session_ending")
                     {
+                        ClearSessionPause();
                         SaveReconnectGame();
                         Disconnect();
                     }
