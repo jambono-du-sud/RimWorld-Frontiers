@@ -15,6 +15,7 @@ namespace RimWorldFrontiers.UI
         private string hostAddress = "127.0.0.1";
         private string portText = "27855";
         private string status = "Déconnecté";
+        private bool initialized;
 
         public override Vector2 RequestedTabSize { get { return new Vector2(560f, 520f); } }
 
@@ -25,6 +26,13 @@ namespace RimWorldFrontiers.UI
             {
                 Widgets.Label(new Rect(0f, 0f, inRect.width, 40f), "RimWorld Frontiers : aucune partie chargée.");
                 return;
+            }
+            if (!initialized)
+            {
+                playerName = session.PlayerName;
+                hostAddress = session.HostAddress;
+                portText = session.Port.ToString();
+                initialized = true;
             }
 
             float y = 0f;
@@ -71,6 +79,11 @@ namespace RimWorldFrontiers.UI
             {
                 session.Disconnect();
                 status = session.Status;
+            }
+            if (Widgets.ButtonText(new Rect(230f, y, 250f, 36f), "Oublier l'ancienne session"))
+            {
+                try { session.ForgetSavedSession(); status = "Identité de session réinitialisée."; }
+                catch (Exception ex) { status = ex.Message; }
             }
             y += 46f;
             status = session.Status;
