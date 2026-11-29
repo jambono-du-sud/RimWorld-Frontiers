@@ -17,6 +17,7 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 5)] public int MapTileCount;
         [DataMember(Order = 6)] public string WorldSeed;
         [DataMember(Order = 7)] public long LastSeenUtcTicks;
+        [DataMember(Order = 8)] public string WorldFingerprint;
 
         public void ExposeData()
         {
@@ -27,6 +28,7 @@ namespace RimWorldFrontiers.Networking
             Scribe_Values.Look(ref MapTileCount, "mapTileCount");
             Scribe_Values.Look(ref WorldSeed, "worldSeed");
             Scribe_Values.Look(ref LastSeenUtcTicks, "lastSeenUtcTicks");
+            Scribe_Values.Look(ref WorldFingerprint, "worldFingerprint");
         }
     }
 
@@ -38,6 +40,7 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 3)] public int TileCount { get; set; }
         [DataMember(Order = 4)] public long Revision { get; set; }
         [DataMember(Order = 5)] public List<ColonyPresence> Colonies { get; set; }
+        [DataMember(Order = 6)] public string WorldFingerprint { get; set; }
 
         public WorldSnapshot() { Colonies = new List<ColonyPresence>(); }
     }
