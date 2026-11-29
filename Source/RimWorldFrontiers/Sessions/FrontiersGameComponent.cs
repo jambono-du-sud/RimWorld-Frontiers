@@ -33,6 +33,7 @@ namespace RimWorldFrontiers.Sessions
         private bool isHost;
         private bool connected;
         private bool connecting;
+        private bool worldCompatible = true;
         private long snapshotRevision;
         private int lastPresenceTick = -600;
 
@@ -45,6 +46,7 @@ namespace RimWorldFrontiers.Sessions
         public bool IsHost { get { return isHost; } }
         public bool IsConnected { get { return connected; } }
         public bool IsConnecting { get { return connecting; } }
+        public bool IsWorldCompatible { get { return worldCompatible; } }
         public string Status
         {
             get
@@ -83,6 +85,7 @@ namespace RimWorldFrontiers.Sessions
             host.Start();
             isHost = true;
             connected = true;
+            worldCompatible = true;
             RefreshLocalColony();
             Log.Message("[Frontiers] Hôte LAN démarré sur le port " + port + ".");
         }
@@ -97,6 +100,7 @@ namespace RimWorldFrontiers.Sessions
             worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
             worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
             connecting = true;
+            worldCompatible = true;
             LanClient newClient = new LanClient();
             client = newClient;
             try
@@ -132,6 +136,7 @@ namespace RimWorldFrontiers.Sessions
             if (client != null) { client.Dispose(); client = null; }
             connected = false;
             connecting = false;
+            worldCompatible = true;
             isHost = false;
             registry = null;
             knownPlayers.Clear();
@@ -237,6 +242,8 @@ namespace RimWorldFrontiers.Sessions
                             int actorPeer;
                             if (!string.IsNullOrEmpty(actorId) && registry.TryGetPeerId(actorId, out actorPeer))
                                 SendHostMessage(actorPeer, resultPacket);
+                            else if (actorId == playerId)
+                                incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == request.RequestId; });
                         }
                         else
                         {
@@ -298,6 +305,7 @@ namespace RimWorldFrontiers.Sessions
                     }
                     else if (packet.Type == "world_mismatch")
                     {
+                        worldCompatible = false;
                         Log.Warning("[Frontiers] Monde incompatible : " + packet.Error);
                     }
                     else if (packet.Type == "world_snapshot")
@@ -378,9 +386,11 @@ namespace RimWorldFrontiers.Sessions
             if (snapshot == null || snapshot.SessionId != sessionId) return;
             if (snapshot.WorldSeed != worldSeed || snapshot.TileCount != worldTileCount)
             {
+                worldCompatible = false;
                 Log.Warning("[Frontiers] Le monde local ne correspond pas à l'hôte. Les marqueurs distants ne seront pas appliqués.");
                 return;
             }
+            worldCompatible = true;
             colonies.Clear();
             if (snapshot.Colonies != null) colonies.AddRange(snapshot.Colonies);
             SyncWorldMarkers();
@@ -464,7 +474,7 @@ namespace RimWorldFrontiers.Sessions
 
         public void RequestAction(string targetPlayerId, string kind, string payload)
         {
-            if (!connected || string.IsNullOrEmpty(targetPlayerId)) throw new InvalidOperationException("Session or target player unavailable.");
+            if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId)) throw new InvalidOperationException("Session indisponible ou monde incompatible.");
             ActionRequest request = new ActionRequest { RequestId = Guid.NewGuid().ToString("N"), TargetPlayerId = targetPlayerId, Kind = kind, Payload = payload };
             if (isHost)
             {
@@ -542,6 +552,7 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref port, "frontiersPort", 27855);
             Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
             Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
+            Scribe_Values.Look(ref worldCompatible, "frontiersWorldCompatible", true);
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
