@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <MainButtonDef>
+    <defName>Frontiers_Multiplayer</defName>
+    <label>Frontiers LAN</label>
+    <description>Héberger ou rejoindre une session multijoueur locale.</description>
+    <tabWindowClass>RimWorldFrontiers.UI.MainTabWindow_Frontiers</tabWindowClass>
+    <order>100</order>
+    <validWithoutMap>true</validWithoutMap>
+    <iconPath>UI/Buttons/MainButtons/IconFactions</iconPath>
+  </MainButtonDef>
+</Defs>

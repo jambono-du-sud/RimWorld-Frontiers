@@ -12,5 +12,7 @@
   <ItemGroup>
     <!-- RimWorld 1.6 reference assemblies only; never ship game assemblies with the mod. -->
     <PackageReference Include="Krafs.Rimworld.Ref" Version="1.6.*" />
+    <!-- Compile against Harmony shipped by RimWorld; do not package a second runtime copy. -->
+    <PackageReference Include="Lib.Harmony" Version="2.3.3" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>

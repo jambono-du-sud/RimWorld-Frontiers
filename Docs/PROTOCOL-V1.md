@@ -54,3 +54,24 @@ Do not pass RimWorld or Unity objects into protocol DTOs. Future world, trade, d
 - Duplicate-name policy, authentication, encryption, reconnect leases and save/load persistence.
 - Player/colony state replication and gameplay messages.
 - Rate limits, flood protection and compatibility negotiation beyond the exact protocol version.
+
+
+### World compatibility extension
+
+The `colony_presence` payload carries `WorldFingerprint`, and the
+`world_snapshot` payload carries the same field. It is a SHA-256 digest of the
+world-generation inputs, scenario settings, and active mod/DLC package IDs,
+versions and load order. Hosts reject presence updates with a missing or different
+fingerprint; clients ignore snapshots with a different fingerprint. The field is
+required by this implementation even though the envelope protocol version remains
+unchanged, so clients must run the same Frontiers build.
+
+
+### Trade transfer messages
+
+A `trade_offer` action carries a `TradeOfferPayload` containing item stack
+records (`DefName`, `StuffDefName`, `Count`, `Quality`, `HitPoints`). Once
+the target accepts, the host sends `trade_deliver` with a `TradeDeliveryPacket`
+to the target. The target replies with `trade_delivery_ack`. The host then sends
+`trade_finalize` or `trade_rollback` to the sender. The host persists the transfer
+state and redelivers unfinished deliveries/finalization notices on reconnect.
