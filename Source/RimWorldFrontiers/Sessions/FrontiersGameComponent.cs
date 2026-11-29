@@ -469,6 +469,8 @@ namespace RimWorldFrontiers.Sessions
                                 OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
                             else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && response.Accepted)
                                 BeginTradeTransfer(originalRequest, actorId, targetId);
+                            else if (originalRequest != null && originalRequest.Kind == "caravan_invite" && !response.Accepted)
+                                NotifyCaravanInvitationRefused(originalRequest, actorId);
                             else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                                 RollbackLocalTrade(request.RequestId);
                         }
@@ -584,6 +586,10 @@ namespace RimWorldFrontiers.Sessions
                     else if (packet.Type == "caravan_trade_open")
                     {
                         OpenCaravanTradeDialog(SessionPayloadCodec.Deserialize<CaravanTradeInvitePayload>(packet.JsonData));
+                    }
+                    else if (packet.Type == "caravan_invite_refused")
+                    {
+                        Messages.Message(packet.Error ?? "Votre invitation de commerce a été refusée.", MessageTypeDefOf.RejectInput, false);
                     }
                     else if (packet.Type == "trade_deliver")
                     {
@@ -880,6 +886,16 @@ namespace RimWorldFrontiers.Sessions
                 Find.WindowStack.Add(new Dialog_FrontiersCaravanInvite(this, request));
                 break;
             }
+        }
+
+
+        private void NotifyCaravanInvitationRefused(ActionRequest invite, string ownerId)
+        {
+            if (ownerId == playerId)
+                Messages.Message("Votre invitation de visite de caravane a été refusée.", MessageTypeDefOf.RejectInput, false);
+            int ownerPeer;
+            if (registry != null && registry.TryGetPeerId(ownerId, out ownerPeer))
+                SendHostMessage(ownerPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "caravan_invite_refused", MessageId = Guid.NewGuid().ToString("N"), Error = "Votre invitation de visite de caravane a été refusée." });
         }
 
         private void OpenCaravanTradeForParticipants(ActionRequest invite, string ownerId, string targetId)
@@ -1449,6 +1465,8 @@ namespace RimWorldFrontiers.Sessions
                     OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
                 else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && result.Accepted)
                     BeginTradeTransfer(originalRequest, actorId, targetId);
+                else if (originalRequest != null && originalRequest.Kind == "caravan_invite" && !result.Accepted)
+                    NotifyCaravanInvitationRefused(originalRequest, actorId);
                 else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                     RollbackLocalTrade(requestId);
                 return;
