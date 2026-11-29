@@ -12,26 +12,49 @@ namespace RimWorldFrontiers.Networking
         private readonly TcpClient client = new TcpClient();
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
         private readonly ConcurrentQueue<string> incoming = new ConcurrentQueue<string>();
+        private readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
         private Task receiveTask;
+        private int disposed;
+        private int connecting;
 
-        public bool IsConnected { get { return client.Connected && !shutdown.IsCancellationRequested; } }
+        public bool IsConnected { get { return client.Connected && Volatile.Read(ref disposed) == 0; } }
 
         public async Task ConnectAsync(string host, int port, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Host is required.", nameof(host));
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
-            token.ThrowIfCancellationRequested();
-            await client.ConnectAsync(host, port).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            client.NoDelay = true;
-            receiveTask = Task.Run(() => ReceiveLoopAsync(shutdown.Token));
+            if (Volatile.Read(ref disposed) != 0) throw new ObjectDisposedException(nameof(LanClient));
+            if (Interlocked.CompareExchange(ref connecting, 1, 0) != 0)
+                throw new InvalidOperationException("A connection attempt is already in progress.");
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                await client.ConnectAsync(host, port).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                client.NoDelay = true;
+                receiveTask = Task.Run(() => ReceiveLoopAsync(shutdown.Token));
+            }
+            catch
+            {
+                client.Close();
+                throw;
+            }
         }
 
         public async Task SendAsync(string payload, CancellationToken token)
         {
-            if (!client.Connected) throw new InvalidOperationException("Not connected to a host.");
+            if (!client.Connected || Volatile.Read(ref disposed) != 0)
+                throw new InvalidOperationException("Not connected to a host.");
             using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token))
-                await PacketFraming.WriteAsync(client.GetStream(), payload, linked.Token).ConfigureAwait(false);
+            {
+                await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                try
+                {
+                    if (!client.Connected) throw new IOException("Connection to host was lost.");
+                    await PacketFraming.WriteAsync(client.GetStream(), payload, linked.Token).ConfigureAwait(false);
+                }
+                finally { sendLock.Release(); }
+            }
         }
 
         public bool TryDequeue(out string payload) { return incoming.TryDequeue(out payload); }
@@ -51,10 +74,10 @@ namespace RimWorldFrontiers.Networking
 
         public void Dispose()
         {
-            if (shutdown.IsCancellationRequested) return;
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             shutdown.Cancel();
             client.Close();
-            shutdown.Dispose();
+            // Do not dispose synchronization primitives while async operations may still be unwinding.
         }
     }
 }
