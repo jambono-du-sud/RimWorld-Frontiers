@@ -13,10 +13,11 @@ namespace RimWorldFrontiers.Networking
     {
         private readonly TcpListener listener;
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
-        private readonly ConcurrentDictionary<int, TcpClient> clients = new ConcurrentDictionary<int, TcpClient>();
+        private readonly ConcurrentDictionary<int, PeerConnection> clients = new ConcurrentDictionary<int, PeerConnection>();
         private readonly ConcurrentQueue<HostMessage> incoming = new ConcurrentQueue<HostMessage>();
         private int nextPeerId;
         private Task acceptTask;
+        private int disposed;
 
         public HostServer(IPAddress bindAddress, int port)
         {
@@ -27,6 +28,7 @@ namespace RimWorldFrontiers.Networking
 
         public void Start()
         {
+            if (Volatile.Read(ref disposed) != 0) throw new ObjectDisposedException(nameof(HostServer));
             if (acceptTask != null) throw new InvalidOperationException("Host is already started.");
             listener.Start();
             acceptTask = Task.Run((Func<Task>)AcceptLoopAsync);
@@ -36,17 +38,26 @@ namespace RimWorldFrontiers.Networking
 
         public async Task SendToAsync(int peerId, string payload, CancellationToken token)
         {
-            TcpClient client;
-            if (!clients.TryGetValue(peerId, out client))
+            PeerConnection peer;
+            if (!clients.TryGetValue(peerId, out peer))
                 throw new InvalidOperationException("Peer is no longer connected.");
+
             using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token))
-                await PacketFraming.WriteAsync(client.GetStream(), payload, linked.Token).ConfigureAwait(false);
+            {
+                await peer.SendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                try
+                {
+                    if (peer.IsClosed) throw new IOException("Peer connection is closed.");
+                    await PacketFraming.WriteAsync(peer.Client.GetStream(), payload, linked.Token).ConfigureAwait(false);
+                }
+                finally { peer.SendLock.Release(); }
+            }
         }
 
         public async Task BroadcastAsync(string payload, CancellationToken token)
         {
             List<Task> sends = new List<Task>();
-            foreach (KeyValuePair<int, TcpClient> entry in clients)
+            foreach (KeyValuePair<int, PeerConnection> entry in clients)
                 sends.Add(SendToAsync(entry.Key, payload, token));
             await Task.WhenAll(sends).ConfigureAwait(false);
         }
@@ -61,9 +72,11 @@ namespace RimWorldFrontiers.Networking
                     client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
                     client.NoDelay = true;
                     int peerId = Interlocked.Increment(ref nextPeerId);
-                    if (!clients.TryAdd(peerId, client)) { client.Close(); continue; }
-                    Task.Run(() => ReceiveLoopAsync(peerId, client));
+                    PeerConnection peer = new PeerConnection(client);
+                    if (!clients.TryAdd(peerId, peer)) { peer.Close(); continue; }
+                    Task.Run(() => ReceiveLoopAsync(peerId, peer));
                     incoming.Enqueue(new HostMessage(peerId, null, true));
+                    client = null;
                 }
                 catch (ObjectDisposedException) { break; }
                 catch (SocketException) { if (shutdown.IsCancellationRequested) break; }
@@ -71,11 +84,11 @@ namespace RimWorldFrontiers.Networking
             }
         }
 
-        private async Task ReceiveLoopAsync(int peerId, TcpClient client)
+        private async Task ReceiveLoopAsync(int peerId, PeerConnection peer)
         {
             try
             {
-                NetworkStream stream = client.GetStream();
+                NetworkStream stream = peer.Client.GetStream();
                 while (!shutdown.IsCancellationRequested)
                 {
                     string payload = await PacketFraming.ReadAsync(stream, shutdown.Token).ConfigureAwait(false);
@@ -87,21 +100,38 @@ namespace RimWorldFrontiers.Networking
             catch (SocketException) { }
             finally
             {
-                TcpClient ignored;
+                PeerConnection ignored;
                 clients.TryRemove(peerId, out ignored);
-                client.Close();
+                peer.Close();
                 incoming.Enqueue(new HostMessage(peerId, null, false, true));
             }
         }
 
         public void Dispose()
         {
-            if (shutdown.IsCancellationRequested) return;
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             shutdown.Cancel();
             listener.Stop();
-            foreach (KeyValuePair<int, TcpClient> entry in clients) entry.Value.Close();
+            foreach (KeyValuePair<int, PeerConnection> entry in clients)
+                entry.Value.Close();
             clients.Clear();
-            shutdown.Dispose();
+            // The cancellation source is intentionally retained until worker loops have unwound.
+        }
+
+        private sealed class PeerConnection
+        {
+            public readonly TcpClient Client;
+            public readonly SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
+            private int closed;
+
+            public PeerConnection(TcpClient client) { Client = client; }
+            public bool IsClosed { get { return Volatile.Read(ref closed) != 0; } }
+
+            public void Close()
+            {
+                if (Interlocked.Exchange(ref closed, 1) != 0) return;
+                try { Client.Close(); } catch { }
+            }
         }
     }
 
