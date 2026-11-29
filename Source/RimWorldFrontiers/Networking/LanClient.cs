@@ -12,18 +12,19 @@ namespace RimWorldFrontiers.Networking
         private readonly TcpClient client = new TcpClient();
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
         private readonly ConcurrentQueue<string> incoming = new ConcurrentQueue<string>();
+        private Task receiveTask;
 
         public bool IsConnected { get { return client.Connected && !shutdown.IsCancellationRequested; } }
 
         public async Task ConnectAsync(string host, int port, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Host is required.", nameof(host));
-            using (CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token))
-            {
-                await client.ConnectAsync(host, port).ConfigureAwait(false);
-                client.NoDelay = true;
-                ReceiveLoopAsync(linked.Token);
-            }
+            if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+            token.ThrowIfCancellationRequested();
+            await client.ConnectAsync(host, port).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            client.NoDelay = true;
+            receiveTask = Task.Run(() => ReceiveLoopAsync(shutdown.Token));
         }
 
         public async Task SendAsync(string payload, CancellationToken token)
@@ -35,7 +36,7 @@ namespace RimWorldFrontiers.Networking
 
         public bool TryDequeue(out string payload) { return incoming.TryDequeue(out payload); }
 
-        private async void ReceiveLoopAsync(CancellationToken token)
+        private async Task ReceiveLoopAsync(CancellationToken token)
         {
             try
             {
