@@ -29,9 +29,8 @@ internal static class Program
 
             await WaitForConnectedPeers(host, 2, timeout.Token);
             await first.SendAsync("client-one:bonjour-équipe", timeout.Token);
-            await second.SendAsync("client-two:hello", timeout.Token);
-
             int firstPeerId = await WaitForHostPayload(host, "client-one:bonjour-équipe", timeout.Token);
+            await second.SendAsync("client-two:hello", timeout.Token);
             await WaitForHostPayload(host, "client-two:hello", timeout.Token);
 
             await host.SendToAsync(firstPeerId, "private:first", timeout.Token);
