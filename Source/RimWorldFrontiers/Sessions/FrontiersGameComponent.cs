@@ -1,0 +1,378 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using RimWorldFrontiers.Networking;
+using Verse;
+
+namespace RimWorldFrontiers.Sessions
+{
+    public sealed class FrontiersGameComponent : GameComponent
+    {
+        private readonly Game game;
+        private HostServer host;
+        private LanClient client;
+        private HostSessionRegistry registry;
+        private readonly HostActionAuthority actions = new HostActionAuthority();
+        private readonly List<ColonyPresence> colonies = new List<ColonyPresence>();
+        private readonly HashSet<string> knownPlayers = new HashSet<string>();
+        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        private string sessionId;
+        private string playerId;
+        private string reconnectToken;
+        private string playerName = "Player";
+        private string worldSeed;
+        private int worldTileCount;
+        private int port = 27855;
+        private string hostAddress = "127.0.0.1";
+        private bool isHost;
+        private bool connected;
+        private bool connecting;
+        private long snapshotRevision;
+        private int lastPresenceTick = -600;
+
+        public FrontiersGameComponent(Game game) : base()
+        {
+            this.game = game;
+        }
+
+        public bool IsHost { get { return isHost; } }
+        public bool IsConnected { get { return connected; } }
+        public bool IsConnecting { get { return connecting; } }
+        public string Status
+        {
+            get
+            {
+                if (connecting) return "Connexion en cours...";
+                if (connected) return isHost ? "Hôte LAN actif" : "Connecté à " + hostAddress;
+                return "Déconnecté";
+            }
+        }
+        public IList<ColonyPresence> Colonies { get { return colonies.AsReadOnly(); } }
+        public int Port { get { return port; } }
+        public string PlayerName { get { return playerName; } set { playerName = NormalizeName(value); } }
+        public string HostAddress { get { return hostAddress; } set { hostAddress = value ?? string.Empty; } }
+
+        public void StartHosting(int listenPort)
+        {
+            if (connected || connecting) throw new InvalidOperationException("Une session est déjà active.");
+            port = listenPort;
+            playerName = NormalizeName(playerName);
+            worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
+            worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
+            registry = new HostSessionRegistry(playerName);
+            sessionId = registry.SessionId.ToString("N");
+            playerId = registry.HostPlayerId.ToString("N");
+            reconnectToken = Guid.NewGuid().ToString("N");
+            knownPlayers.Clear();
+            knownPlayers.Add(playerId);
+            host = new HostServer(IPAddress.Any, port);
+            host.Start();
+            isHost = true;
+            connected = true;
+            RefreshLocalColony();
+            Log.Message("[Frontiers] Hôte LAN démarré sur le port " + port + ".");
+        }
+
+        public async Task JoinHostAsync(string address, int serverPort)
+        {
+            if (connected || connecting) throw new InvalidOperationException("Une session est déjà active.");
+            if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException("Adresse IP ou nom d'hôte requis.");
+            hostAddress = address.Trim();
+            port = serverPort;
+            playerName = NormalizeName(playerName);
+            worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
+            worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
+            connecting = true;
+            LanClient newClient = new LanClient();
+            client = newClient;
+            try
+            {
+                await newClient.ConnectAsync(hostAddress, port, lifetime.Token).ConfigureAwait(false);
+                await newClient.SendAsync(ProtocolCodec.Serialize(ProtocolCodec.CreateHello(playerName)), lifetime.Token).ConfigureAwait(false);
+                Log.Message("[Frontiers] Handshake LAN envoyé à " + hostAddress + ":" + port + ".");
+            }
+            catch
+            {
+                newClient.Dispose();
+                client = null;
+                connecting = false;
+                throw;
+            }
+        }
+
+        public void Disconnect()
+        {
+            if (host != null) { host.Dispose(); host = null; }
+            if (client != null) { client.Dispose(); client = null; }
+            connected = false;
+            connecting = false;
+            isHost = false;
+            registry = null;
+            knownPlayers.Clear();
+            Log.Message("[Frontiers] Déconnecté de la session LAN.");
+        }
+
+        public override void GameComponentTick()
+        {
+            base.GameComponentTick();
+            if (host != null) DrainHostMessages();
+            if (client != null) DrainClientMessages();
+            if (connected && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
+            {
+                lastPresenceTick = Find.TickManager.TicksGame;
+                RefreshLocalColony();
+                if (isHost) PublishSnapshot();
+                else SendClientPresence();
+            }
+        }
+
+        private void DrainHostMessages()
+        {
+            HostMessage message;
+            while (host != null && host.TryDequeue(out message))
+            {
+                if (message.Connected) { registry.OnPeerConnected(message.PeerId); continue; }
+                if (message.Disconnected)
+                {
+                    registry.OnPeerDisconnected(message.PeerId);
+                    RemovePeerPresence(message.PeerId);
+                    continue;
+                }
+                try
+                {
+                    ProtocolMessage packet = ProtocolCodec.Deserialize(message.Payload);
+                    if (packet.Type == "hello")
+                    {
+                        ProtocolMessage response;
+                        bool accepted = registry.TryAcceptHello(message.PeerId, packet, out response);
+                        if (accepted)
+                        {
+                            SessionPlayer acceptedPlayer = FindSessionPlayer(message.PeerId);
+                            if (acceptedPlayer != null) knownPlayers.Add(acceptedPlayer.PlayerId.ToString("N"));
+                        }
+                        SendHostMessage(message.PeerId, response);
+                    }
+                    else if (packet.Type == "colony_presence" && IsRegisteredPeer(message.PeerId))
+                    {
+                        ColonyPresence presence = SessionPayloadCodec.Deserialize<ColonyPresence>(packet.JsonData);
+                        SessionPlayer peer = FindSessionPlayer(message.PeerId);
+                        if (peer != null)
+                        {
+                            presence.PlayerId = peer.PlayerId.ToString("N");
+                            presence.PlayerName = peer.Name;
+                            UpsertColony(presence);
+                            PublishSnapshot();
+                        }
+                    }
+                    else if (packet.Type == "action_request" && IsRegisteredPeer(message.PeerId))
+                    {
+                        ActionRequest request = SessionPayloadCodec.Deserialize<ActionRequest>(packet.JsonData);
+                        SessionPlayer peer = FindSessionPlayer(message.PeerId);
+                        ActionResult result = actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
+                        SendHostMessage(message.PeerId, new ProtocolMessage
+                        {
+                            Version = ProtocolCodec.CurrentVersion, Type = "action_result",
+                            MessageId = Guid.NewGuid().ToString("N"),
+                            JsonData = SessionPayloadCodec.Serialize(result)
+                        });
+                    }
+                }
+                catch (Exception ex) { Log.Warning("[Frontiers] Paquet client ignoré : " + ex.Message); }
+            }
+        }
+
+        private void DrainClientMessages()
+        {
+            string payload;
+            while (client != null && client.TryDequeue(out payload))
+            {
+                try
+                {
+                    ProtocolMessage packet = ProtocolCodec.Deserialize(payload);
+                    if (packet.Type == "welcome")
+                    {
+                        sessionId = packet.SessionId;
+                        playerId = packet.PlayerId;
+                        reconnectToken = packet.ReconnectToken;
+                        connecting = false;
+                        connected = true;
+                        isHost = false;
+                        knownPlayers.Add(playerId);
+                        SendClientPresence();
+                        Log.Message("[Frontiers] Connecté à la session " + sessionId + ".");
+                    }
+                    else if (packet.Type == "reject")
+                    {
+                        connecting = false;
+                        connected = false;
+                        Log.Warning("[Frontiers] Connexion refusée : " + packet.Error);
+                    }
+                    else if (packet.Type == "world_snapshot")
+                    {
+                        WorldSnapshot snapshot = SessionPayloadCodec.Deserialize<WorldSnapshot>(packet.JsonData);
+                        ApplySnapshot(snapshot);
+                    }
+                    else if (packet.Type == "action_result")
+                    {
+                        ActionResult result = SessionPayloadCodec.Deserialize<ActionResult>(packet.JsonData);
+                        Log.Message("[Frontiers] Action " + result.RequestId + " : " + result.State);
+                    }
+                }
+                catch (Exception ex) { Log.Warning("[Frontiers] Message hôte ignoré : " + ex.Message); }
+            }
+        }
+
+        private void RefreshLocalColony()
+        {
+            if (Find.CurrentMap == null || string.IsNullOrEmpty(playerId)) return;
+            ColonyPresence presence = new ColonyPresence
+            {
+                PlayerId = playerId,
+                PlayerName = playerName,
+                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
+                Tile = Find.CurrentMap.Tile,
+                MapTileCount = worldTileCount,
+                WorldSeed = worldSeed,
+                LastSeenUtcTicks = DateTime.UtcNow.Ticks
+            };
+            UpsertColony(presence);
+        }
+
+        private void SendClientPresence()
+        {
+            if (client == null || !connected || Find.CurrentMap == null) return;
+            ColonyPresence presence = new ColonyPresence
+            {
+                PlayerId = playerId, PlayerName = playerName,
+                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
+                Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
+                WorldSeed = worldSeed, LastSeenUtcTicks = DateTime.UtcNow.Ticks
+            };
+            SendClientMessage(new ProtocolMessage
+            {
+                Version = ProtocolCodec.CurrentVersion, Type = "colony_presence",
+                MessageId = Guid.NewGuid().ToString("N"),
+                JsonData = SessionPayloadCodec.Serialize(presence)
+            });
+        }
+
+        private void PublishSnapshot()
+        {
+            if (!isHost || registry == null) return;
+            WorldSnapshot snapshot = new WorldSnapshot
+            {
+                SessionId = sessionId, WorldSeed = worldSeed,
+                TileCount = worldTileCount, Revision = ++snapshotRevision
+            };
+            snapshot.Colonies.AddRange(colonies);
+            ProtocolMessage packet = new ProtocolMessage
+            {
+                Version = ProtocolCodec.CurrentVersion, Type = "world_snapshot",
+                MessageId = Guid.NewGuid().ToString("N"),
+                JsonData = SessionPayloadCodec.Serialize(snapshot)
+            };
+            SendHostBroadcast(packet);
+        }
+
+        private void ApplySnapshot(WorldSnapshot snapshot)
+        {
+            if (snapshot == null || snapshot.SessionId != sessionId) return;
+            if (!string.IsNullOrEmpty(snapshot.WorldSeed) && !string.IsNullOrEmpty(worldSeed) && snapshot.WorldSeed != worldSeed)
+                Log.Warning("[Frontiers] La graine du monde local diffère de celle de l'hôte. La synchronisation des tuiles n'est pas sûre.");
+            colonies.Clear();
+            if (snapshot.Colonies != null) colonies.AddRange(snapshot.Colonies);
+        }
+
+        private void UpsertColony(ColonyPresence presence)
+        {
+            if (presence == null || string.IsNullOrEmpty(presence.PlayerId)) return;
+            for (int i = 0; i < colonies.Count; i++)
+                if (colonies[i].PlayerId == presence.PlayerId) { colonies[i] = presence; return; }
+            colonies.Add(presence);
+        }
+
+        private void RemovePeerPresence(int peerId)
+        {
+            SessionPlayer player = FindSessionPlayer(peerId);
+            if (player == null) return;
+            string id = player.PlayerId.ToString("N");
+            colonies.RemoveAll(delegate(ColonyPresence item) { return item.PlayerId == id; });
+            knownPlayers.Remove(id);
+            PublishSnapshot();
+        }
+
+        private SessionPlayer FindSessionPlayer(int peerId)
+        {
+            if (registry == null) return null;
+            IList<SessionPlayer> players = registry.GetPlayersSnapshot();
+            for (int i = 0; i < players.Count; i++) if (players[i].PeerId == peerId) return players[i];
+            return null;
+        }
+
+        private bool IsRegisteredPeer(int peerId) { return FindSessionPlayer(peerId) != null; }
+
+        private void SendHostMessage(int peerId, ProtocolMessage packet)
+        {
+            if (host == null || packet == null) return;
+            Task.Run(async delegate
+            {
+                try { await host.SendToAsync(peerId, ProtocolCodec.Serialize(packet), lifetime.Token).ConfigureAwait(false); }
+                catch (Exception ex) { Log.Warning("[Frontiers] Envoi au client impossible : " + ex.Message); }
+            });
+        }
+
+        private void SendHostBroadcast(ProtocolMessage packet)
+        {
+            if (host == null || packet == null) return;
+            Task.Run(async delegate
+            {
+                try { await host.BroadcastAsync(ProtocolCodec.Serialize(packet), lifetime.Token).ConfigureAwait(false); }
+                catch (Exception ex) { Log.Warning("[Frontiers] Diffusion LAN impossible : " + ex.Message); }
+            });
+        }
+
+        private void SendClientMessage(ProtocolMessage packet)
+        {
+            if (client == null || packet == null) return;
+            LanClient current = client;
+            Task.Run(async delegate
+            {
+                try { await current.SendAsync(ProtocolCodec.Serialize(packet), lifetime.Token).ConfigureAwait(false); }
+                catch (Exception ex) { Log.Warning("[Frontiers] Envoi hôte impossible : " + ex.Message); }
+            });
+        }
+
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            Scribe_Values.Look(ref sessionId, "frontiersSessionId");
+            Scribe_Values.Look(ref playerId, "frontiersPlayerId");
+            Scribe_Values.Look(ref reconnectToken, "frontiersReconnectToken");
+            Scribe_Values.Look(ref playerName, "frontiersPlayerName", "Player");
+            Scribe_Values.Look(ref worldSeed, "frontiersWorldSeed");
+            Scribe_Values.Look(ref worldTileCount, "frontiersWorldTileCount");
+            Scribe_Values.Look(ref port, "frontiersPort", 27855);
+            Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
+            Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
+            Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && colonies == null)
+                colonies.Clear();
+            // Socket objects are intentionally never serialized. A loaded save must reconnect explicitly.
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                connected = false;
+                connecting = false;
+            }
+        }
+
+        private static string NormalizeName(string value)
+        {
+            string result = (value ?? string.Empty).Trim();
+            if (result.Length == 0 || result.Length > ProtocolCodec.MaxPlayerNameLength)
+                throw new ArgumentException("Le nom doit contenir de 1 à 24 caractères.");
+            return result;
+        }
+    }
+}
