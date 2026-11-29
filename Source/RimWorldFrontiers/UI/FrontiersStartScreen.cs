@@ -62,7 +62,9 @@ namespace RimWorldFrontiers
         {
             PreGameLobbyManager l=PreGameLobbyManager.Instance; l.Pump();
             float y=0f;
-            Text.Font=GameFont.Medium; Widgets.Label(new Rect(0,y,rect.width,34),"RIMWORLD FRONTIERS — MULTIPLAYER"); y+=42;
+            Text.Font=GameFont.Medium; Widgets.Label(new Rect(0,y,rect.width,34),"FRONTIERS — PRÉPARATION D'EXPÉDITION"); y+=38;
+            Text.Font=GameFont.Small;
+            Widgets.Label(new Rect(0,y,rect.width,28),"Chaque joueur dirige sa propre colonie sur un monde partagé."); y+=34;
             Text.Font=GameFont.Small;
             if(!l.IsConnected && !l.IsConnecting)
             {
@@ -90,23 +92,25 @@ namespace RimWorldFrontiers
             else
             {
                 Widgets.Label(new Rect(0,y,rect.width,26),"Session : "+l.SessionId); y+=28;
-                Widgets.Label(new Rect(0,y,rect.width,26),"État : "+l.Status); y+=32;
+                Widgets.Label(new Rect(0,y,rect.width,26),"État : "+l.Status); y+=28;
+                Widgets.Label(new Rect(0,y,rect.width,24),"Équipe : "+l.ConnectedPlayerCount+" connecté(s) / 2 joueurs minimum"); y+=30;
                 Rect area=new Rect(0,y,rect.width,270);
                 Rect view=new Rect(0,0,area.width-16,Math.Max(270,l.Members.Count*32));
                 Widgets.BeginScrollView(area,ref scroll,view);
                 float row=0;
                 foreach(LobbyMember m in l.Members)
                 {
-                    Widgets.Label(new Rect(8,row,view.width-16,28),(m.IsHost?"★ ":"")+m.PlayerName+" — "+(m.Connected?"CONNECTÉ":"ABSENT"));
+                    Widgets.Label(new Rect(8,row,view.width-16,28),(m.IsHost?"★ HÔTE  ":"COLON  ")+m.PlayerName+" — "+(m.Connected?"EN LIGNE":"EN ATTENTE"));
                     row+=32;
                 }
                 Widgets.EndScrollView(); y+=280;
-                if(l.IsHost && !l.IsLocked && Widgets.ButtonText(new Rect(0,y,250,36),"Verrouiller les joueurs du monde"))
+                if(l.IsHost && !l.IsLocked && l.HasMinimumPlayers && Widgets.ButtonText(new Rect(0,y,250,36),"Verrouiller l'équipe"))
                 {
                     try { l.LockRoster(); feedback="Roster figé. Les nouveaux joueurs ne pourront plus rejoindre ce monde."; }
                     catch(Exception ex) { feedback=ex.Message; }
                 }
-                if(l.CanLoadWorld) Widgets.Label(new Rect(265,y,rect.width-265,36),"Tous les joueurs d'origine sont présents.");
+                if(l.IsHost && !l.IsLocked && !l.HasMinimumPlayers) Widgets.Label(new Rect(0,y,rect.width,30),"En attente d'au moins un autre joueur pour lancer l'expédition.");
+                if(l.CanLoadWorld) Widgets.Label(new Rect(265,y,rect.width-265,36),"Équipe complète : vous pouvez créer le monde.");
                 y+=44;
                 if(Widgets.ButtonText(new Rect(0,y,180,34),"Quitter le lobby")) { l.Disconnect(); feedback="Déconnecté."; }
                 y+=40;
