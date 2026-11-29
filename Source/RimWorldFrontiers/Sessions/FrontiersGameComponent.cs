@@ -34,7 +34,7 @@ namespace RimWorldFrontiers.Sessions
         private long snapshotRevision;
         private int lastPresenceTick = -600;
 
-        public FrontiersGameComponent(Game game) : base(game)
+        public FrontiersGameComponent(Game game) : base()
         {
             this.game = game;
         }
