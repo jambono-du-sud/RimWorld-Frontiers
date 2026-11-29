@@ -2,48 +2,39 @@
 
 **LAN multiplayer with independent colonies on one shared RimWorld world.** Each player owns and manages a separate colony. This is not shared-colony co-op.
 
-## Target and current status
+## Target
+- RimWorld **1.6**
+- .NET Framework 4.7.2
+- Direct TCP over LAN; no Internet backend, account service, matchmaking server or relay.
 
-- Target game version: **RimWorld 1.6**.
-- Build target: **.NET Framework 4.7.2** with RimWorld 1.6 reference assemblies.
-- The repository now has a RimWorld mod entry point, TCP transport hardening, a versioned JSON protocol envelope and a host-side player handshake registry.
-- **This is still an early development scaffold, not a playable multiplayer release.** There is no host/join menu, no client handshake UI, no shared-world synchronization, and no working raid/trade/capture integration yet. The code has not been compiled or tested in RimWorld in this development environment.
+## Current development status
+This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots (including live free-colonist counts), saved player identities and reconnect tokens, native remote factions and settlements on the world map, a strict world/scenario/mod/DLC compatibility fingerprint, and host-mediated escrowed item transfers for trade offers.
 
-## Intended gameplay
+**It is not yet a complete playable multiplayer mod.** Remote colonies now have distinct native RimWorld factions and native Settlement world objects, with stable player-to-faction references persisted in the save. Their colony maps, pawns, inventories and simulation are still not hosted or synchronized; entering/attacking these settlements is not yet a multiplayer battle. Trade now moves supported basic item stacks after target approval, using local escrow, serialized item data, host-persisted transfer state, delivery acknowledgements and rollback on rejection/failure. Complex ThingComps, corpses, minified items, reciprocal barter demands and a narrow crash-during-save recovery window are not covered. Raid acceptance still does not start a synchronized battle, battle results do not reconcile pawns/loot, and prisoner transfer does not move a Pawn between saves. CI builds pass, but two-client in-game LAN testing is still required.
 
-- One player hosts directly from their PC; others join over the LAN using the host's local IP and port.
-- Every participant owns a separate colony on the same planet.
-- Other players' colonies should be represented as real world entities, not just decorative markers.
-- Trade, diplomacy, visits, raids, battles, prisoner capture and territory changes must be validated and reconciled across clients.
-- No Internet backend, account service, matchmaking server or relay is planned.
+## Added in this branch
+- Source/RimWorldFrontiers/UI/MainTabWindow_Frontiers.cs: in-game LAN panel to host or join, inspect remote colony presence, submit trade/raid/diplomacy/prisoner-transfer proposals, and respond to incoming requests.
+- Source/RimWorldFrontiers/Sessions/FrontiersGameComponent.cs: game-thread session lifecycle, queue processing, periodic presence publication (including free-colonist counts), save/load metadata, reconnect flow and world-marker reconciliation.
+- Source/RimWorldFrontiers/Sessions/RemotePlayerRecord.cs and Defs/FactionDefs/FrontiersPlayerFaction.xml: persistent mapping from LAN player IDs to native RimWorld factions and settlements.
+- Source/RimWorldFrontiers/Sessions/HostSessionRegistry.cs: stable player IDs, duplicate-name checks, retained reconnect tokens and session restoration.
+- Source/RimWorldFrontiers/Sessions/HostActionAuthority.cs and TradeTransactionState.cs: host-authoritative action approval plus persisted item escrow/transfer state.
+- Source/RimWorldFrontiers/Sessions/WorldCompatibilityFingerprint.cs: deterministic world, scenario and active mod/DLC compatibility fingerprint.
+- Source/RimWorldFrontiers/Networking/SessionPayloads.cs: serializable colony presence, world snapshots, action DTOs and trade item/delivery payloads.
+- Defs/MainButtonDefs/FrontiersMainButton.xml and Defs/WorldObjectDefs/RemoteColony.xml: LAN tab and persistent remote marker definitions.
 
-## Current technical foundation
+## World compatibility
+Each participant must currently load their own local copy of the same world. The host rejects colony-presence updates unless a SHA-256 fingerprint matches across the world seed, tile count, planet coverage, rainfall, temperature, population, landmark density, initial map size, pollution, world faction selection, scenario parts/settings, and active mod/DLC package IDs, versions and load order. This is a strict compatibility gate, not a world transfer mechanism: the host does not yet generate or distribute the planet itself.
 
-- `Source/RimWorldFrontiers/Networking/PacketFraming.cs`: bounded length-prefixed UTF-8 frames.
-- `Source/RimWorldFrontiers/Networking/HostServer.cs`: host-side TCP listener, incoming event queue and serialized per-peer writes.
-- `Source/RimWorldFrontiers/Networking/LanClient.cs`: client-side TCP connection and serialized writes.
-- `Source/RimWorldFrontiers/Networking/ProtocolMessage.cs`: protocol v1 JSON envelope and hello-message factory.
-- `Source/RimWorldFrontiers/Sessions/HostSessionRegistry.cs`: host-assigned session/player IDs and initial hello validation.
-- `Source/RimWorldFrontiers/RimWorldFrontiersMod.cs`: minimal RimWorld mod entry point.
-- `Docs/LAN-ARCHITECTURE.md`: authority model, simulation constraints and roadmap.
-- `Docs/PROTOCOL-V1.md`: protocol envelope and handshake contract.
+## Remaining gameplay work
+1. Generate/distribute one host-authored world instead of requiring separately generated worlds to match.
+2. Extend trade serialization to arbitrary supported item comps and reciprocal requested goods; close the save/crash recovery window.
+3. Instantiate synchronized raid maps and define a single authority for pawn orders, ticks, damage, death and loot.
+4. Reconcile prisoner ownership, pawn serialization and capture/release between player saves.
+5. Complete host recovery and run integration tests with two real RimWorld 1.6 clients on a LAN.
 
-Network tasks must never access Unity or RimWorld objects. The game thread will drain queued messages, validate them, and apply state changes. The host is authoritative for shared-world state and all cross-colony actions.
+See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md and Docs/LAN-ARCHITECTURE.md.
 
-## Important implementation constraint
 
-RimWorld's normal raid, caravan, faction, pawn, prisoner and map systems assume one local simulation. Cross-player battles therefore need a carefully defined single authority and explicit reconciliation of pawn orders, damage, death, prisoners, loot and map/tick progression. A transport connection alone does not make these systems multiplayer.
-
-## Build
-
-The SDK-style project targets `net472` and references `Krafs.Rimworld.Ref` 1.6 reference assemblies. Build output is directed to the mod's `Assemblies` folder. Reference assemblies are compile-time inputs only; do not commit or distribute proprietary RimWorld game assemblies.
-
-## Next milestones
-
-1. Add main-menu host/join UI and client-side handshake orchestration.
-2. Add game-thread session ticking, duplicate-name policy and robust disconnect handling.
-3. Add persistent host-authoritative player/colony registry and save/load.
-4. Represent each player's colony on the shared planet using native RimWorld world objects.
-5. Implement host-validated trade and diplomacy state transitions.
-6. Implement visits, raids and single-authority cross-player combat.
-7. Implement capture/prisoner transfer, reconnect/recovery and LAN integration tests.
+## Builds and releases
+- Pull-request builds upload an installable `RimWorldFrontiers-1.6.zip` workflow artifact.
+- Pushing a version branch named `v*` runs the release workflow and publishes a GitHub **pre-release** with the installable ZIP. Releases remain marked pre-release until two-client in-game testing validates the mod.

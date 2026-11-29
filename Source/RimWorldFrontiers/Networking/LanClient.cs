@@ -16,8 +16,10 @@ namespace RimWorldFrontiers.Networking
         private Task receiveTask;
         private int disposed;
         private int connecting;
+        private int receiveEnded;
 
-        public bool IsConnected { get { return client.Connected && Volatile.Read(ref disposed) == 0; } }
+        public bool IsConnected { get { return client.Connected && Volatile.Read(ref disposed) == 0 && Volatile.Read(ref receiveEnded) == 0; } }
+        public bool HasDisconnected { get { return Volatile.Read(ref receiveEnded) != 0; } }
 
         public async Task ConnectAsync(string host, int port, CancellationToken token)
         {
@@ -70,6 +72,7 @@ namespace RimWorldFrontiers.Networking
             catch (OperationCanceledException) { }
             catch (IOException) { }
             catch (SocketException) { }
+            finally { Interlocked.Exchange(ref receiveEnded, 1); }
         }
 
         public void Dispose()

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <WorldObjectDef>
+    <defName>Frontiers_RemoteColony</defName>
+    <label>colonie distante</label>
+    <description>Colonie appartenant à un autre joueur de la session Frontiers.</description>
+    <worldObjectClass>RimWorldFrontiers.Sessions.RemoteColonyMarker</worldObjectClass>
+    <canHaveFaction>false</canHaveFaction>
+    <saved>true</saved>
+    <selectable>true</selectable>
+    <texture>World/WorldObjects/DefaultSettlement</texture>
+    <expandingIcon>true</expandingIcon>
+    <expandingIconTexture>World/WorldObjects/Expanding/Town</expandingIconTexture>
+    <expandingIconPriority>70</expandingIconPriority>
+    <expandMore>false</expandMore>
+  </WorldObjectDef>
+</Defs>
