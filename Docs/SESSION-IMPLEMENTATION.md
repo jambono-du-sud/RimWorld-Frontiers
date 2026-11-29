@@ -56,3 +56,27 @@ mod/DLC package IDs, declared versions and load order. The same fingerprint is
 included in world snapshots and persisted with the session metadata. A mismatch
 prevents remote colony synchronization. This is intentionally a fail-closed
 compatibility check; the host still does not generate or transfer a world save.
+
+
+## Transactional resource transfers
+
+The Commerce button now accepts a semicolon-separated list of item definition names
+and quantities, for example `Steel:100;Silver:50`. The sender's current colony map
+is checked and the requested stacks are removed into a persisted local escrow before
+the proposal is sent. The payload serializes each stack's ThingDef, stuff, count,
+quality and hit points.
+
+After the target accepts, the host persists a transfer record and delivers the
+serialized payload to the target. The target places the reconstructed stacks on its
+current map and sends an acknowledgement. The host then finalizes the sender's
+escrow; rejection or a failed delivery restores the escrow. Delivery IDs are saved
+on the receiver so a retransmission after reconnect does not normally duplicate
+items. Pending host transfers are redelivered when the target reconnects, and
+finalize/rollback notices are redelivered when the sender reconnects.
+
+This first serializer deliberately supports only basic item stacks. It rejects
+corpses, minified containers and items whose ThingComps contain state beyond
+CompQuality. It does not yet serialize arbitrary modded comps, pawn inventories,
+buildings, caravan cargo, reciprocal requested goods, or a full barter contract.
+A process crash between item placement and the receiver's next save can still leave
+a narrow cross-save recovery window; two-client gameplay testing is required.
