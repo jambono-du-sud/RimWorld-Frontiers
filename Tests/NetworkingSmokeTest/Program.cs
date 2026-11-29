@@ -27,14 +27,14 @@ internal static class Program
             await first.ConnectAsync("127.0.0.1", port, timeout.Token);
             await second.ConnectAsync("127.0.0.1", port, timeout.Token);
 
-            List<int> peerIds = await WaitForConnectedPeers(host, 2, timeout.Token);
+            await WaitForConnectedPeers(host, 2, timeout.Token);
             await first.SendAsync("client-one:bonjour-équipe", timeout.Token);
             await second.SendAsync("client-two:hello", timeout.Token);
 
-            await WaitForHostPayload(host, "client-one:bonjour-équipe", timeout.Token);
+            int firstPeerId = await WaitForHostPayload(host, "client-one:bonjour-équipe", timeout.Token);
             await WaitForHostPayload(host, "client-two:hello", timeout.Token);
 
-            await host.SendToAsync(peerIds[0], "private:first", timeout.Token);
+            await host.SendToAsync(firstPeerId, "private:first", timeout.Token);
             AssertEqual("private:first", await WaitForClientPayload(first, timeout.Token), "direct message to client one");
             await AssertNoClientPayload(second, TimeSpan.FromMilliseconds(250), timeout.Token);
 
@@ -44,11 +44,11 @@ internal static class Program
 
             first.Dispose();
             first = null;
-            await WaitForDisconnectedPeer(host, peerIds[0], timeout.Token);
+            await WaitForDisconnectedPeer(host, firstPeerId, timeout.Token);
 
             reconnect = new LanClient();
             await reconnect.ConnectAsync("127.0.0.1", port, timeout.Token);
-            List<int> reconnectedPeers = await WaitForConnectedPeers(host, 1, timeout.Token);
+            await WaitForConnectedPeers(host, 1, timeout.Token);
             await reconnect.SendAsync("client-one-reconnected:ok", timeout.Token);
             await WaitForHostPayload(host, "client-one-reconnected:ok", timeout.Token);
 
@@ -94,14 +94,14 @@ internal static class Program
         return ids;
     }
 
-    private static async Task WaitForHostPayload(HostServer host, string expected, CancellationToken token)
+    private static async Task<int> WaitForHostPayload(HostServer host, string expected, CancellationToken token)
     {
         Stopwatch timer = Stopwatch.StartNew();
         while (timer.Elapsed < TimeSpan.FromSeconds(10))
         {
             HostMessage message;
             while (host.TryDequeue(out message))
-                if (!message.Connected && !message.Disconnected && message.Payload == expected) return;
+                if (!message.Connected && !message.Disconnected && message.Payload == expected) return message.PeerId;
             await Task.Delay(10, token);
         }
         throw new TimeoutException("Host did not receive payload: " + expected);
