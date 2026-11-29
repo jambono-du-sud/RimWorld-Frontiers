@@ -38,6 +38,8 @@ namespace RimWorldFrontiers.Networking
             Scribe_Values.Look(ref LastSeenUtcTicks, "lastSeenUtcTicks");
             Scribe_Values.Look(ref WorldFingerprint, "worldFingerprint");
             Scribe_Values.Look(ref FreeColonists, "freeColonists");
+            Scribe_Collections.Look(ref Caravans, "frontiersCaravans", LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && Caravans == null) Caravans = new List<FrontiersCaravanPresence>();
         }
     }
 
@@ -50,10 +52,41 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 4)] public long Revision { get; set; }
         [DataMember(Order = 5)] public List<ColonyPresence> Colonies { get; set; }
         [DataMember(Order = 6)] public string WorldFingerprint { get; set; }
+        [DataMember(Order = 7)] public List<FrontiersCaravanPresence> Caravans { get; set; }
 
-        public WorldSnapshot() { Colonies = new List<ColonyPresence>(); }
+        public WorldSnapshot() { Colonies = new List<ColonyPresence>(); Caravans = new List<FrontiersCaravanPresence>(); }
     }
 
+    [DataContract]
+    public sealed class FrontiersCaravanPresence : IExposable
+    {
+        [DataMember(Order = 1)] public string CaravanId;
+        [DataMember(Order = 2)] public string OwnerPlayerId;
+        [DataMember(Order = 3)] public string OwnerName;
+        [DataMember(Order = 4)] public string CaravanLabel;
+        [DataMember(Order = 5)] public int Tile;
+        [DataMember(Order = 6)] public int TargetTile;
+        [DataMember(Order = 7)] public string TargetPlayerId;
+        [DataMember(Order = 8)] public string TargetColonyName;
+        [DataMember(Order = 9)] public int PawnCount;
+        [DataMember(Order = 10)] public bool Moving;
+        [DataMember(Order = 11)] public bool Arrived;
+        public string RouteId { get { return (OwnerPlayerId ?? string.Empty) + ":" + (CaravanId ?? string.Empty); } }
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref CaravanId, "caravanId");
+            Scribe_Values.Look(ref OwnerPlayerId, "ownerPlayerId");
+            Scribe_Values.Look(ref OwnerName, "ownerName");
+            Scribe_Values.Look(ref CaravanLabel, "caravanLabel");
+            Scribe_Values.Look(ref Tile, "tile", -1);
+            Scribe_Values.Look(ref TargetTile, "targetTile", -1);
+            Scribe_Values.Look(ref TargetPlayerId, "targetPlayerId");
+            Scribe_Values.Look(ref TargetColonyName, "targetColonyName");
+            Scribe_Values.Look(ref PawnCount, "pawnCount");
+            Scribe_Values.Look(ref Moving, "moving");
+            Scribe_Values.Look(ref Arrived, "arrived");
+        }
+    }
     [DataContract]
     public sealed class TradeItemStack
     {
