@@ -722,7 +722,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     TradeItemStack item = offer.Items[i];
                     ThingDef def = item == null ? null : DefDatabase<ThingDef>.GetNamedSilentFail(item.DefName);
-                    if (def == null || def.category != ThingCategory.Item || item.Count < 1 || item.Count > 10000 ||
+                    if (def == null || def.category != ThingCategory.Item || def.defName == "MinifiedThing" || def.defName == "Corpse" || item.Count < 1 || item.Count > 10000 ||
                         item.Quality < -1 || item.Quality > 6 || item.HitPoints < 0 ||
                         (def.MadeFromStuff && string.IsNullOrEmpty(item.StuffDefName)))
                     {
@@ -765,7 +765,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     TradeItemStack stack = offer.Items[i];
                     ThingDef def = stack == null ? null : DefDatabase<ThingDef>.GetNamedSilentFail(stack.DefName);
-                    if (def == null || def.category != ThingCategory.Item || stack.Count < 1)
+                    if (def == null || def.category != ThingCategory.Item || def.defName == "MinifiedThing" || def.defName == "Corpse" || stack.Count < 1)
                         throw new InvalidOperationException("Définition d'objet inconnue ou quantité invalide.");
 
                     ThingDef stuff = string.IsNullOrEmpty(stack.StuffDefName) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(stack.StuffDefName);
