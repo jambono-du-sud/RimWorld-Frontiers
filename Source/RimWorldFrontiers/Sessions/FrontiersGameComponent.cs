@@ -444,9 +444,9 @@ namespace RimWorldFrontiers.Sessions
                                 SendHostMessage(actorPeer, resultPacket);
                             else if (actorId == playerId)
                                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == request.RequestId; });
-                            if (originalRequest != null && originalRequest.Kind == "trade_offer" && response.Accepted)
+                            if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && response.Accepted)
                                 BeginTradeTransfer(originalRequest, actorId, targetId);
-                            else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                            else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                                 RollbackLocalTrade(request.RequestId);
                         }
                         else
@@ -458,7 +458,7 @@ namespace RimWorldFrontiers.Sessions
                                 continue;
                             }
                             string validationReason;
-                            if (request.Kind == "trade_offer" && !ValidateTradeOffer(request.Payload, out validationReason))
+                            if ((request.Kind == "trade_offer" || request.Kind == "gift_offer") && !ValidateTradeOffer(request.Payload, out validationReason))
                             {
                                 ActionResult invalidTrade = new ActionResult { RequestId = request.RequestId, Accepted = false, State = "rejected", Reason = validationReason };
                                 SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(invalidTrade) });
@@ -794,7 +794,17 @@ namespace RimWorldFrontiers.Sessions
                 });
         }
 
+        public void RequestGift(string targetPlayerId, string itemSpecification)
+        {
+            RequestItemTransfer(targetPlayerId, itemSpecification, "gift_offer");
+        }
+
         public void RequestTrade(string targetPlayerId, string itemSpecification)
+        {
+            RequestItemTransfer(targetPlayerId, itemSpecification, "trade_offer");
+        }
+
+        private void RequestItemTransfer(string targetPlayerId, string itemSpecification, string actionKind)
         {
             if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId))
                 throw new InvalidOperationException("Session indisponible ou monde incompatible.");
@@ -818,7 +828,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     RequestId = requestId,
                     TargetPlayerId = targetPlayerId,
-                    Kind = "trade_offer",
+                    Kind = actionKind,
                     Payload = escrow.Payload
                 });
             }
@@ -1196,7 +1206,7 @@ namespace RimWorldFrontiers.Sessions
         {
             if (!connected || !worldCompatible || request == null || string.IsNullOrEmpty(request.TargetPlayerId))
                 throw new InvalidOperationException("Session indisponible ou monde incompatible.");
-            if (request.Kind == "trade_offer")
+            if ((request.Kind == "trade_offer" || request.Kind == "gift_offer"))
             {
                 string reason;
                 if (!ValidateTradeOffer(request.Payload, out reason))
@@ -1231,9 +1241,9 @@ namespace RimWorldFrontiers.Sessions
                     SendHostMessage(actorPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(result) });
                 Log.Message("[Frontiers] Réponse locale : " + result.State);
                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
-                if (originalRequest != null && originalRequest.Kind == "trade_offer" && result.Accepted)
+                if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && result.Accepted)
                     BeginTradeTransfer(originalRequest, actorId, targetId);
-                else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                     RollbackLocalTrade(requestId);
                 return;
             }
