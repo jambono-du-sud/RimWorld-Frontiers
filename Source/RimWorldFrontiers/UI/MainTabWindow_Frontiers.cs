@@ -45,7 +45,7 @@ namespace RimWorldFrontiers.UI
             Widgets.Label(new Rect(0f, y, inRect.width, 28f), "Port :");
             portText = Widgets.TextField(new Rect(110f, y, 100f, 28f), portText);
             y += 42f;
-            Widgets.Label(new Rect(0f, y, 110f, 28f), "Offre / détails");
+            Widgets.Label(new Rect(0f, y, 110f, 28f), "Ressources (Steel:100;Silver:50)");
             actionDetails = Widgets.TextField(new Rect(110f, y, 390f, 28f), actionDetails);
             y += 34f;
             if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Héberger cette partie"))
