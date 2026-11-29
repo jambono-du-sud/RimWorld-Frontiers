@@ -593,6 +593,339 @@ namespace RimWorldFrontiers.Sessions
                 });
         }
 
+        public void RequestTrade(string targetPlayerId, string itemSpecification)
+        {
+            if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId))
+                throw new InvalidOperationException("Session indisponible ou monde incompatible.");
+            if (string.IsNullOrEmpty(itemSpecification))
+                throw new ArgumentException("Indiquez les ressources à transférer sous la forme Steel:100;Silver:50.");
+
+            TradeOfferPayload offer = ReserveTradeItems(itemSpecification);
+            string requestId = Guid.NewGuid().ToString("N");
+            LocalTradeEscrow escrow = new LocalTradeEscrow
+            {
+                RequestId = requestId,
+                TargetPlayerId = targetPlayerId,
+                Payload = SessionPayloadCodec.Serialize(offer)
+            };
+            localTradeEscrows.Add(escrow);
+
+            try
+            {
+                SubmitActionRequest(new ActionRequest
+                {
+                    RequestId = requestId,
+                    TargetPlayerId = targetPlayerId,
+                    Kind = "trade_offer",
+                    Payload = escrow.Payload
+                });
+            }
+            catch
+            {
+                RollbackLocalTrade(requestId);
+                throw;
+            }
+        }
+
+        private TradeOfferPayload ReserveTradeItems(string specification)
+        {
+            Map map = Find.CurrentMap;
+            if (map == null) throw new InvalidOperationException("Ouvrez la carte de votre colonie avant de préparer un transfert.");
+            TradeOfferPayload offer = new TradeOfferPayload();
+            string[] entries = specification.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            if (entries.Length == 0 || entries.Length > 64)
+                throw new ArgumentException("Un transfert doit contenir entre 1 et 64 types d'objets.");
+
+            try
+            {
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    string[] parts = entries[i].Split(':');
+                    int requestedCount;
+                    if (parts.Length != 2 || !int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out requestedCount) ||
+                        requestedCount < 1 || requestedCount > 10000)
+                        throw new ArgumentException("Format invalide : utilisez DefName:quantité, par exemple Steel:100.");
+
+                    string defName = parts[0].Trim();
+                    ThingDef requestedDef = DefDatabase<ThingDef>.GetNamedSilentFail(defName);
+                    if (requestedDef == null || requestedDef.category != ThingCategory.Item)
+                        throw new ArgumentException("Objet invalide ou non transférable : " + defName);
+
+                    int remaining = requestedCount;
+                    List<Thing> available = new List<Thing>(map.listerThings.AllThings);
+                    for (int j = 0; j < available.Count && remaining > 0; j++)
+                    {
+                        Thing source = available[j];
+                        if (source == null || !source.Spawned || source.def != requestedDef || source.stackCount <= 0)
+                            continue;
+                        int amount = Math.Min(remaining, source.stackCount);
+                        Thing split = source.SplitOff(amount);
+                        offer.Items.Add(CaptureTradeItem(split));
+                        split.Destroy(DestroyMode.Vanish);
+                        remaining -= amount;
+                    }
+                    if (remaining > 0)
+                        throw new InvalidOperationException("Stock insuffisant pour " + defName + " (manque " + remaining + ").");
+                }
+            }
+            catch
+            {
+                PlaceTradeItems(offer, out _);
+                throw;
+            }
+            return offer;
+        }
+
+        private static TradeItemStack CaptureTradeItem(Thing thing)
+        {
+            CompQuality quality = thing.TryGetComp<CompQuality>();
+            return new TradeItemStack
+            {
+                DefName = thing.def.defName,
+                StuffDefName = thing.Stuff == null ? string.Empty : thing.Stuff.defName,
+                Count = thing.stackCount,
+                Quality = quality == null ? -1 : (int)quality.Quality,
+                HitPoints = thing.def.useHitPoints ? thing.HitPoints : 0
+            };
+        }
+
+        private bool ValidateTradeOffer(string payload, out string reason)
+        {
+            reason = null;
+            try
+            {
+                TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(payload);
+                if (offer.Items == null || offer.Items.Count == 0 || offer.Items.Count > 64)
+                {
+                    reason = "Le transfert doit contenir entre 1 et 64 piles d'objets.";
+                    return false;
+                }
+                for (int i = 0; i < offer.Items.Count; i++)
+                {
+                    TradeItemStack item = offer.Items[i];
+                    ThingDef def = item == null ? null : DefDatabase<ThingDef>.GetNamedSilentFail(item.DefName);
+                    if (def == null || def.category != ThingCategory.Item || item.Count < 1 || item.Count > 10000 ||
+                        item.Quality < -1 || item.Quality > 6 || item.HitPoints < 0)
+                    {
+                        reason = "Le transfert contient un objet ou une quantité invalide.";
+                        return false;
+                    }
+                    if (!string.IsNullOrEmpty(item.StuffDefName) && DefDatabase<ThingDef>.GetNamedSilentFail(item.StuffDefName) == null)
+                    {
+                        reason = "Le matériau d'un objet n'existe pas sur cet hôte.";
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "Offre de transfert illisible : " + ex.Message;
+                return false;
+            }
+        }
+
+        private bool PlaceTradeItems(TradeOfferPayload offer, out string reason)
+        {
+            reason = null;
+            Map map = Find.CurrentMap;
+            if (map == null && Find.Maps.Count > 0) map = Find.Maps[0];
+            if (map == null)
+            {
+                reason = "Aucune carte locale n'est disponible pour déposer les objets.";
+                return false;
+            }
+
+            List<Thing> created = new List<Thing>();
+            try
+            {
+                if (offer == null || offer.Items == null || offer.Items.Count == 0)
+                    throw new InvalidOperationException("Le paquet d'objets est vide.");
+
+                for (int i = 0; i < offer.Items.Count; i++)
+                {
+                    TradeItemStack stack = offer.Items[i];
+                    ThingDef def = stack == null ? null : DefDatabase<ThingDef>.GetNamedSilentFail(stack.DefName);
+                    if (def == null || def.category != ThingCategory.Item || stack.Count < 1)
+                        throw new InvalidOperationException("Définition d'objet inconnue ou quantité invalide.");
+
+                    ThingDef stuff = string.IsNullOrEmpty(stack.StuffDefName) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(stack.StuffDefName);
+                    if (!string.IsNullOrEmpty(stack.StuffDefName) && stuff == null)
+                        throw new InvalidOperationException("Matériau inconnu : " + stack.StuffDefName);
+                    if (def.MadeFromStuff && stuff == null)
+                        throw new InvalidOperationException("Le matériau de " + def.defName + " est requis.");
+
+                    int remaining = stack.Count;
+                    while (remaining > 0)
+                    {
+                        int amount = Math.Min(remaining, Math.Max(1, def.stackLimit));
+                        Thing thing = ThingMaker.MakeThing(def, stuff);
+                        thing.stackCount = amount;
+                        if (thing.def.useHitPoints && stack.HitPoints > 0)
+                            thing.HitPoints = Math.Min(stack.HitPoints, thing.MaxHitPoints);
+                        CompQuality quality = thing.TryGetComp<CompQuality>();
+                        if (quality != null && stack.Quality >= 0)
+                            quality.SetQuality((QualityCategory)stack.Quality, ArtGenerationContext.Outsider);
+                        created.Add(thing);
+                        remaining -= amount;
+                    }
+                }
+
+                for (int i = 0; i < created.Count; i++)
+                {
+                    if (!GenPlace.TryPlaceThing(created[i], map.Center, map, ThingPlaceMode.Near))
+                        throw new InvalidOperationException("Impossible de placer tous les objets sur la carte.");
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = ex.Message;
+                for (int i = 0; i < created.Count; i++)
+                {
+                    Thing thing = created[i];
+                    if (thing.Spawned) thing.DeSpawn(DestroyMode.Vanish);
+                    thing.Destroy(DestroyMode.Vanish);
+                }
+                return false;
+            }
+        }
+
+        private void HandleTradeDelivery(string payload)
+        {
+            TradeTransferRecord transfer = null;
+            try
+            {
+                TradeDeliveryAck envelope = SessionPayloadCodec.Deserialize<TradeDeliveryAck>(payload);
+                transfer = tradeTransfers.Find(delegate(TradeTransferRecord item) { return item.RequestId == envelope.RequestId; });
+                string requestId = envelope.RequestId;
+                bool success = completedInboundTradeIds.Contains(requestId);
+                string reason = success ? null : null;
+                if (!success)
+                {
+                    TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(transfer == null ? string.Empty : transfer.Payload);
+                    success = PlaceTradeItems(offer, out reason);
+                    if (success) completedInboundTradeIds.Add(requestId);
+                }
+                SendClientMessage(new ProtocolMessage
+                {
+                    Version = ProtocolCodec.CurrentVersion,
+                    Type = "trade_delivery_ack",
+                    MessageId = Guid.NewGuid().ToString("N"),
+                    JsonData = SessionPayloadCodec.Serialize(new TradeDeliveryAck { RequestId = requestId, Success = success, Reason = reason })
+                });
+            }
+            catch (Exception ex)
+            {
+                Log.Warning("[Frontiers] Livraison du transfert impossible : " + ex.Message);
+            }
+        }
+
+        private void BeginTradeTransfer(ActionRequest request, string actorId, string targetId)
+        {
+            string reason;
+            if (!ValidateTradeOffer(request.Payload, out reason))
+            {
+                if (actorId == playerId) RollbackLocalTrade(request.RequestId);
+                else SendTradeActorState(actorId, request.RequestId, false, reason);
+                return;
+            }
+
+            TradeTransferRecord record = new TradeTransferRecord
+            {
+                RequestId = request.RequestId,
+                ActorPlayerId = actorId,
+                TargetPlayerId = targetId,
+                Payload = request.Payload,
+                State = "awaiting_delivery"
+            };
+            tradeTransfers.RemoveAll(delegate(TradeTransferRecord item) { return item.RequestId == record.RequestId; });
+            tradeTransfers.Add(record);
+            DeliverTradeToTarget(record);
+        }
+
+        private void DeliverTradeToTarget(TradeTransferRecord record)
+        {
+            if (record.TargetPlayerId == playerId)
+            {
+                TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(record.Payload);
+                string reason;
+                bool success = completedInboundTradeIds.Contains(record.RequestId) || PlaceTradeItems(offer, out reason);
+                if (success && !completedInboundTradeIds.Contains(record.RequestId)) completedInboundTradeIds.Add(record.RequestId);
+                CompleteTradeTransfer(record, success, reason);
+                return;
+            }
+            int targetPeer;
+            if (registry != null && registry.TryGetPeerId(record.TargetPlayerId, out targetPeer))
+                SendHostMessage(targetPeer, new ProtocolMessage
+                {
+                    Version = ProtocolCodec.CurrentVersion,
+                    Type = "trade_deliver",
+                    MessageId = Guid.NewGuid().ToString("N"),
+                    JsonData = SessionPayloadCodec.Serialize(new TradeDeliveryAck { RequestId = record.RequestId })
+                });
+        }
+
+        private void CompleteTradeTransfer(TradeTransferRecord record, bool success, string reason)
+        {
+            record.State = success ? "completed" : "rolled_back";
+            if (record.ActorPlayerId == playerId)
+            {
+                if (success) FinalizeLocalTrade(record.RequestId);
+                else RollbackLocalTrade(record.RequestId);
+            }
+            else
+                SendTradeActorState(record.ActorPlayerId, record.RequestId, success, reason);
+        }
+
+        private void SendTradeActorState(string actorId, string requestId, bool success, string reason)
+        {
+            int actorPeer;
+            if (registry != null && registry.TryGetPeerId(actorId, out actorPeer))
+                SendHostMessage(actorPeer, new ProtocolMessage
+                {
+                    Version = ProtocolCodec.CurrentVersion,
+                    Type = success ? "trade_finalize" : "trade_rollback",
+                    MessageId = Guid.NewGuid().ToString("N"),
+                    JsonData = SessionPayloadCodec.Serialize(new TradeDeliveryAck { RequestId = requestId, Success = success, Reason = reason })
+                });
+        }
+
+        private void RedeliverTradeTransfersTo(string connectedPlayerId)
+        {
+            for (int i = 0; i < tradeTransfers.Count; i++)
+            {
+                TradeTransferRecord record = tradeTransfers[i];
+                if (record.TargetPlayerId == connectedPlayerId && record.State == "awaiting_delivery")
+                    DeliverTradeToTarget(record);
+                else if (record.ActorPlayerId == connectedPlayerId && record.State == "completed")
+                    SendTradeActorState(record.ActorPlayerId, record.RequestId, true, null);
+                else if (record.ActorPlayerId == connectedPlayerId && record.State == "rolled_back")
+                    SendTradeActorState(record.ActorPlayerId, record.RequestId, false, "Le transfert a été annulé et les objets doivent être restitués.");
+            }
+        }
+
+        private void FinalizeLocalTrade(string requestId)
+        {
+            localTradeEscrows.RemoveAll(delegate(LocalTradeEscrow item) { return item.RequestId == requestId; });
+        }
+
+        private void RollbackLocalTrade(string requestId)
+        {
+            LocalTradeEscrow escrow = localTradeEscrows.Find(delegate(LocalTradeEscrow item) { return item.RequestId == requestId; });
+            if (escrow == null) return;
+            try
+            {
+                TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(escrow.Payload);
+                string reason;
+                if (PlaceTradeItems(offer, out reason))
+                    localTradeEscrows.Remove(escrow);
+                else
+                    Log.Error("[Frontiers] Escrow " + requestId + " conservé : " + reason);
+            }
+            catch (Exception ex) { Log.Error("[Frontiers] Restauration de l'escrow impossible : " + ex.Message); }
+        }
+
         public void RequestAction(string targetPlayerId, string kind, string payload)
         {
             if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId)) throw new InvalidOperationException("Session indisponible ou monde incompatible.");
