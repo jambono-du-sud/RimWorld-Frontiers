@@ -40,7 +40,7 @@ namespace RimWorldFrontiers
         private static bool AllowWorldLoad()
         {
             PreGameLobbyManager l=PreGameLobbyManager.Instance;
-            if(!l.IsConnected || l.CanLoadWorld) return true;
+            if((!l.IsConnected && !l.HasLockedManifest) || l.CanLoadWorld) return true;
             Messages.Message("Frontiers : chargement bloqué. Tous les joueurs inscrits à la création de ce monde doivent être reconnectés.",MessageTypeDefOf.RejectInput,false);
             Find.WindowStack.Add(new Dialog_FrontiersLobby());
             return false;
@@ -54,6 +54,8 @@ namespace RimWorldFrontiers
         {
             forcePause=true; doCloseX=true; absorbInputAroundWindow=true; closeOnClickedOutside=false; draggable=true; layer=WindowLayer.Dialog;
             name=PreGameLobbyManager.Instance.PlayerName;
+            address=PreGameLobbyManager.Instance.HostAddress;
+            port=PreGameLobbyManager.Instance.Port.ToString();
         }
         public override Vector2 InitialSize { get { return new Vector2(650f,570f); } }
         public override void DoWindowContents(Rect rect)
@@ -78,6 +80,12 @@ namespace RimWorldFrontiers
                     catch(Exception ex) { feedback=ex.Message; }
                 }
                 y+=50;
+                if(l.HasLockedManifest && Widgets.ButtonText(new Rect(0f,y,250f,32f),"Oublier le monde verrouillé"))
+                {
+                    try { l.ForgetSavedLobby(); feedback="Manifeste du monde effacé."; }
+                    catch(Exception ex) { feedback=ex.Message; }
+                }
+                y+=38;
             }
             else
             {
