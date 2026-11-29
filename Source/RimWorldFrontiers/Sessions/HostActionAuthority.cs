@@ -30,7 +30,7 @@ namespace RimWorldFrontiers.Sessions
                 return Reject(request.RequestId, "A player cannot target their own colony.");
 
             string kind = request.Kind ?? string.Empty;
-            if (kind != "trade_offer" && kind != "gift_offer" && kind != "raid_declare" && kind != "prisoner_transfer" && kind != "diplomacy" && kind != "aid_request")
+            if (kind != "trade_offer" && kind != "gift_offer" && kind != "prisoner_transfer" && kind != "diplomacy" && kind != "aid_request")
                 return Reject(request.RequestId, "Unsupported cross-colony action.");
 
             PendingAction action = new PendingAction
