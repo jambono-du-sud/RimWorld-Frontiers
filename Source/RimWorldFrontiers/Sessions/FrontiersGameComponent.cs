@@ -28,6 +28,7 @@ namespace RimWorldFrontiers.Sessions
         private string reconnectToken;
         private string playerName = "Player";
         private string worldSeed;
+        private string worldFingerprint;
         private int worldTileCount;
         private int port = 27855;
         private string hostAddress = "127.0.0.1";
@@ -70,6 +71,7 @@ namespace RimWorldFrontiers.Sessions
             playerName = NormalizeName(playerName);
             worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
             worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
+            worldFingerprint = WorldCompatibilityFingerprint.Compute(game);
             Guid savedSession = Guid.Empty;
             Guid savedHostPlayer = Guid.Empty;
             bool hasSavedSession = Guid.TryParse(sessionId, out savedSession) && Guid.TryParse(playerId, out savedHostPlayer);
@@ -100,6 +102,7 @@ namespace RimWorldFrontiers.Sessions
             playerName = NormalizeName(playerName);
             worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
             worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
+            worldFingerprint = WorldCompatibilityFingerprint.Compute(game);
             connecting = true;
             worldCompatible = true;
             LanClient newClient = new LanClient();
@@ -223,9 +226,9 @@ namespace RimWorldFrontiers.Sessions
                         {
                             presence.PlayerId = peer.PlayerId.ToString("N");
                             presence.PlayerName = peer.Name;
-                            if (presence.WorldSeed != worldSeed || presence.MapTileCount != worldTileCount || presence.Tile < 0 || presence.Tile >= worldTileCount)
+                            if (presence.WorldSeed != worldSeed || presence.MapTileCount != worldTileCount || presence.WorldFingerprint != worldFingerprint || presence.Tile < 0 || presence.Tile >= worldTileCount)
                             {
-                                SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "world_mismatch", MessageId = Guid.NewGuid().ToString("N"), Error = "La graine ou la taille de la planète ne correspond pas à l'hôte. Recréez la partie avec la même génération du monde." });
+                                SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "world_mismatch", MessageId = Guid.NewGuid().ToString("N"), Error = "Le monde, le scénario, les DLC ou la liste/ordre des mods ne correspondent pas à l'hôte. Recréez la partie avec la configuration exacte." });
                                 continue;
                             }
                             UpsertColony(presence);
@@ -351,6 +354,7 @@ namespace RimWorldFrontiers.Sessions
                 Tile = Find.CurrentMap.Tile,
                 MapTileCount = worldTileCount,
                 WorldSeed = worldSeed,
+                WorldFingerprint = worldFingerprint,
                 LastSeenUtcTicks = DateTime.UtcNow.Ticks
             };
             UpsertColony(presence);
@@ -364,7 +368,7 @@ namespace RimWorldFrontiers.Sessions
                 PlayerId = playerId, PlayerName = playerName,
                 ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
                 Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
-                WorldSeed = worldSeed, LastSeenUtcTicks = DateTime.UtcNow.Ticks
+                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, LastSeenUtcTicks = DateTime.UtcNow.Ticks
             };
             SendClientMessage(new ProtocolMessage
             {
@@ -380,7 +384,7 @@ namespace RimWorldFrontiers.Sessions
             WorldSnapshot snapshot = new WorldSnapshot
             {
                 SessionId = sessionId, WorldSeed = worldSeed,
-                TileCount = worldTileCount, Revision = ++snapshotRevision
+                TileCount = worldTileCount, WorldFingerprint = worldFingerprint, Revision = ++snapshotRevision
             };
             snapshot.Colonies.AddRange(colonies);
             ProtocolMessage packet = new ProtocolMessage
@@ -395,10 +399,10 @@ namespace RimWorldFrontiers.Sessions
         private void ApplySnapshot(WorldSnapshot snapshot)
         {
             if (snapshot == null || snapshot.SessionId != sessionId) return;
-            if (snapshot.WorldSeed != worldSeed || snapshot.TileCount != worldTileCount)
+            if (snapshot.WorldSeed != worldSeed || snapshot.TileCount != worldTileCount || snapshot.WorldFingerprint != worldFingerprint)
             {
                 worldCompatible = false;
-                Log.Warning("[Frontiers] Le monde local ne correspond pas à l'hôte. Les marqueurs distants ne seront pas appliqués.");
+                Log.Warning("[Frontiers] Le monde, le scénario, les DLC ou les mods locaux ne correspondent pas à l'hôte. Les colonies distantes ne seront pas appliquées.");
                 return;
             }
             worldCompatible = true;
@@ -635,6 +639,7 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref playerName, "frontiersPlayerName", "Player");
             Scribe_Values.Look(ref worldSeed, "frontiersWorldSeed");
             Scribe_Values.Look(ref worldTileCount, "frontiersWorldTileCount");
+            Scribe_Values.Look(ref worldFingerprint, "frontiersWorldFingerprint");
             Scribe_Values.Look(ref port, "frontiersPort", 27855);
             Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
             Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
