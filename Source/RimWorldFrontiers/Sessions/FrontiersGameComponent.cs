@@ -320,7 +320,7 @@ namespace RimWorldFrontiers.Sessions
         {
             sessionPaused = false; pauseDeadlineUtcTicks = 0; waitingForReconnect = false;
             disconnectedPlayerName = string.Empty; pauseDialogOpen = false;
-            if (Find.TickManager != null) Find.TickManager.ResetTimeSpeed();
+            if (Find.TickManager != null) Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
         }
 
         public void SetWaitingForReconnect() { waitingForReconnect = true; }
