@@ -44,3 +44,15 @@ This is a world-map representation and faction identity layer only. It does not
 replicate the remote colony's map, pawns, buildings, stockpiles, work simulation or
 combat. A remote settlement must not yet be treated as an actual synchronized battle
 target or as a safe native trade endpoint.
+
+
+## World compatibility fingerprint
+
+Before a client presence update is accepted, the host now compares a SHA-256
+fingerprint built from the world seed and tile count, planet coverage, rainfall,
+temperature, population, landmark density, initial map size, pollution, selected
+world faction definitions, scenario part types/definitions/settings, and the active
+mod/DLC package IDs, declared versions and load order. The same fingerprint is
+included in world snapshots and persisted with the session metadata. A mismatch
+prevents remote colony synchronization. This is intentionally a fail-closed
+compatibility check; the host still does not generate or transfer a world save.
