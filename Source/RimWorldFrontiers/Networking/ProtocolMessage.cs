@@ -16,6 +16,8 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 5, EmitDefaultValue = false)] public string PlayerId { get; set; }
         [DataMember(Order = 6, EmitDefaultValue = false)] public string SessionId { get; set; }
         [DataMember(Order = 7, EmitDefaultValue = false)] public string Error { get; set; }
+        [DataMember(Order = 8, EmitDefaultValue = false)] public string JsonData { get; set; }
+        [DataMember(Order = 9, EmitDefaultValue = false)] public string ReconnectToken { get; set; }
     }
 
     public static class ProtocolCodec
@@ -52,7 +54,7 @@ namespace RimWorldFrontiers.Networking
             }
         }
 
-        public static ProtocolMessage CreateHello(string playerName)
+        public static ProtocolMessage CreateHello(string playerName, string reconnectToken = null, string existingSessionId = null)
         {
             if (string.IsNullOrWhiteSpace(playerName)) throw new ArgumentException("Player name is required.", nameof(playerName));
             string normalized = playerName.Trim();
@@ -62,7 +64,9 @@ namespace RimWorldFrontiers.Networking
                 Version = CurrentVersion,
                 Type = "hello",
                 MessageId = Guid.NewGuid().ToString("N"),
-                PlayerName = normalized
+                PlayerName = normalized,
+                ReconnectToken = reconnectToken,
+                SessionId = existingSessionId
             };
         }
 
@@ -73,10 +77,15 @@ namespace RimWorldFrontiers.Networking
                 throw new InvalidDataException("Protocol message type is invalid.");
             if (string.IsNullOrWhiteSpace(message.MessageId) || message.MessageId.Length > 64)
                 throw new InvalidDataException("Protocol message ID is invalid.");
-            if (requireKnownType && message.Type != "hello" && message.Type != "welcome" && message.Type != "reject" && message.Type != "ping" && message.Type != "pong")
+            if (requireKnownType && message.Type != "hello" && message.Type != "welcome" &&
+                message.Type != "reject" && message.Type != "ping" && message.Type != "pong" &&
+                message.Type != "colony_presence" && message.Type != "world_snapshot" &&
+                message.Type != "action_request" && message.Type != "action_result")
                 throw new InvalidDataException("Unknown protocol message type.");
             if (message.PlayerName != null && message.PlayerName.Length > MaxPlayerNameLength)
                 throw new InvalidDataException("Player name is too long.");
+            if (message.JsonData != null && Encoding.UTF8.GetByteCount(message.JsonData) > PacketFraming.MaxPayloadBytes - 1024)
+                throw new InvalidDataException("Protocol JSON data exceeds the transport limit.");
         }
     }
 }
