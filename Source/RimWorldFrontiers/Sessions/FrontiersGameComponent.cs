@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,9 @@ namespace RimWorldFrontiers.Sessions
         private HostSessionRegistry registry;
         private readonly HostActionAuthority actions = new HostActionAuthority();
         private readonly List<ActionRequest> incomingActions = new List<ActionRequest>();
+        private List<LocalTradeEscrow> localTradeEscrows = new List<LocalTradeEscrow>();
+        private List<TradeTransferRecord> tradeTransfers = new List<TradeTransferRecord>();
+        private List<string> completedInboundTradeIds = new List<string>();
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
         private List<RemotePlayerRecord> remotePlayers = new List<RemotePlayerRecord>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
@@ -214,6 +218,7 @@ namespace RimWorldFrontiers.Sessions
                                 IList<ActionRequest> pendingForPlayer = actions.GetPendingForTarget(acceptedPlayer.PlayerId.ToString("N"));
                                 for (int i = 0; i < pendingForPlayer.Count; i++)
                                     SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = "Session", JsonData = SessionPayloadCodec.Serialize(pendingForPlayer[i]) });
+                                RedeliverTradeTransfersTo(acceptedPlayer.PlayerId.ToString("N"));
                             }
                             PublishSnapshot();
                         }
@@ -244,6 +249,8 @@ namespace RimWorldFrontiers.Sessions
                         {
                             string actorId;
                             string targetId;
+                            ActionRequest originalRequest;
+                            actions.TryGetPendingRequest(request.RequestId, out originalRequest);
                             actions.TryGetParticipants(request.RequestId, out actorId, out targetId);
                             ActionResult response = actions.Respond(request.RequestId, peer.PlayerId.ToString("N"), request.Accept);
                             ProtocolMessage resultPacket = new ProtocolMessage
@@ -258,6 +265,10 @@ namespace RimWorldFrontiers.Sessions
                                 SendHostMessage(actorPeer, resultPacket);
                             else if (actorId == playerId)
                                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == request.RequestId; });
+                            if (originalRequest != null && originalRequest.Kind == "trade_offer" && response.Accepted)
+                                BeginTradeTransfer(originalRequest, actorId, targetId);
+                            else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                                RollbackLocalTrade(request.RequestId);
                         }
                         else
                         {
@@ -285,6 +296,14 @@ namespace RimWorldFrontiers.Sessions
                                 }
                             }
                         }
+                    }
+                    else if (packet.Type == "trade_delivery_ack" && IsRegisteredPeer(message.PeerId))
+                    {
+                        TradeDeliveryAck ack = SessionPayloadCodec.Deserialize<TradeDeliveryAck>(packet.JsonData);
+                        SessionPlayer peer = FindSessionPlayer(message.PeerId);
+                        TradeTransferRecord transfer = tradeTransfers.Find(delegate(TradeTransferRecord item) { return item.RequestId == ack.RequestId; });
+                        if (peer != null && transfer != null && transfer.TargetPlayerId == peer.PlayerId.ToString("N") && transfer.State == "awaiting_delivery")
+                            CompleteTradeTransfer(transfer, ack.Success, ack.Reason);
                     }
                 }
                 catch (Exception ex) { Log.Warning("[Frontiers] Paquet client ignoré : " + ex.Message); }
@@ -336,7 +355,20 @@ namespace RimWorldFrontiers.Sessions
                     else if (packet.Type == "action_result")
                     {
                         ActionResult result = SessionPayloadCodec.Deserialize<ActionResult>(packet.JsonData);
+                        if (!result.Accepted) RollbackLocalTrade(result.RequestId);
                         Log.Message("[Frontiers] Action " + result.RequestId + " : " + result.State);
+                    }
+                    else if (packet.Type == "trade_deliver")
+                    {
+                        HandleTradeDelivery(packet.JsonData);
+                    }
+                    else if (packet.Type == "trade_finalize")
+                    {
+                        FinalizeLocalTrade(SessionPayloadCodec.Deserialize<TradeDeliveryAck>(packet.JsonData).RequestId);
+                    }
+                    else if (packet.Type == "trade_rollback")
+                    {
+                        RollbackLocalTrade(SessionPayloadCodec.Deserialize<TradeDeliveryAck>(packet.JsonData).RequestId);
                     }
                 }
                 catch (Exception ex) { Log.Warning("[Frontiers] Message hôte ignoré : " + ex.Message); }
