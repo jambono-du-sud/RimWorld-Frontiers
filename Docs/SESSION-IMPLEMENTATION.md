@@ -80,3 +80,11 @@ CompQuality. It does not yet serialize arbitrary modded comps, pawn inventories,
 buildings, caravan cargo, reciprocal requested goods, or a full barter contract.
 A process crash between item placement and the receiver's next save can still leave
 a narrow cross-save recovery window; two-client gameplay testing is required.
+
+
+## Colony population presence
+
+Colony heartbeats now include the current map's free-colonist count. The value is
+included in world snapshots and displayed beside each remote colony in the Frontiers
+tab. This is a presence statistic only: pawn identities, needs, health, jobs and
+simulation are not synchronized by this field.
