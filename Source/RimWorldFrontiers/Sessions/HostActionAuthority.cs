@@ -53,6 +53,20 @@ namespace RimWorldFrontiers.Sessions
             return result;
         }
 
+        public bool TryGetParticipants(string requestId, out string actorPlayerId, out string targetPlayerId)
+        {
+            PendingAction action;
+            if (pending.TryGetValue(requestId, out action))
+            {
+                actorPlayerId = action.Actor;
+                targetPlayerId = action.Target;
+                return true;
+            }
+            actorPlayerId = null;
+            targetPlayerId = null;
+            return false;
+        }
+
         public ActionResult Respond(string requestId, string responderPlayerId, bool accept)
         {
             PendingAction action;
