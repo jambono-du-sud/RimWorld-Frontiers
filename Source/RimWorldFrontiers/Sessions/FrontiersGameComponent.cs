@@ -4,6 +4,7 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using RimWorld.Planet;
+using RimWorld;
 using RimWorldFrontiers.Networking;
 using Verse;
 
@@ -391,7 +392,7 @@ namespace RimWorldFrontiers.Sessions
                 if (marker == null)
                 {
                     marker = new RemoteColonyMarker();
-                    marker.def = WorldObjectDefOf.Settlement;
+                    marker.def = DefDatabase<WorldObjectDef>.GetNamed("Frontiers_RemoteColony");
                     marker.Tile = presence.Tile;
                     marker.PlayerId = presence.PlayerId;
                     Find.WorldObjects.Add(marker);
