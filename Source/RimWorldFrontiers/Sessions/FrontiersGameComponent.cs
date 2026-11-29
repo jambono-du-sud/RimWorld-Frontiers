@@ -793,17 +793,15 @@ namespace RimWorldFrontiers.Sessions
 
         private void HandleTradeDelivery(string payload)
         {
-            TradeTransferRecord transfer = null;
             try
             {
-                TradeDeliveryAck envelope = SessionPayloadCodec.Deserialize<TradeDeliveryAck>(payload);
-                transfer = tradeTransfers.Find(delegate(TradeTransferRecord item) { return item.RequestId == envelope.RequestId; });
+                TradeDeliveryPacket envelope = SessionPayloadCodec.Deserialize<TradeDeliveryPacket>(payload);
                 string requestId = envelope.RequestId;
                 bool success = completedInboundTradeIds.Contains(requestId);
-                string reason = success ? null : null;
+                string reason = null;
                 if (!success)
                 {
-                    TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(transfer == null ? string.Empty : transfer.Payload);
+                    TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(envelope.Payload);
                     success = PlaceTradeItems(offer, out reason);
                     if (success) completedInboundTradeIds.Add(requestId);
                 }
@@ -849,7 +847,7 @@ namespace RimWorldFrontiers.Sessions
             if (record.TargetPlayerId == playerId)
             {
                 TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(record.Payload);
-                string reason;
+                string reason = null;
                 bool success = completedInboundTradeIds.Contains(record.RequestId) || PlaceTradeItems(offer, out reason);
                 if (success && !completedInboundTradeIds.Contains(record.RequestId)) completedInboundTradeIds.Add(record.RequestId);
                 CompleteTradeTransfer(record, success, reason);
@@ -862,7 +860,7 @@ namespace RimWorldFrontiers.Sessions
                     Version = ProtocolCodec.CurrentVersion,
                     Type = "trade_deliver",
                     MessageId = Guid.NewGuid().ToString("N"),
-                    JsonData = SessionPayloadCodec.Serialize(new TradeDeliveryAck { RequestId = record.RequestId })
+                    JsonData = SessionPayloadCodec.Serialize(new TradeDeliveryPacket { RequestId = record.RequestId, Payload = record.Payload })
                 });
         }
 
