@@ -646,6 +646,7 @@ namespace RimWorldFrontiers.Sessions
 
             try
             {
+                int totalRequested = 0;
                 for (int i = 0; i < entries.Length; i++)
                 {
                     string[] parts = entries[i].Split(':');
@@ -656,8 +657,12 @@ namespace RimWorldFrontiers.Sessions
 
                     string defName = parts[0].Trim();
                     ThingDef requestedDef = DefDatabase<ThingDef>.GetNamedSilentFail(defName);
-                    if (requestedDef == null || requestedDef.category != ThingCategory.Item)
+                    if (requestedDef == null || requestedDef.category != ThingCategory.Item ||
+                        requestedDef.defName == "MinifiedThing" || requestedDef.defName == "Corpse")
                         throw new ArgumentException("Objet invalide ou non transférable : " + defName);
+                    totalRequested += requestedCount;
+                    if (totalRequested > 10000)
+                        throw new ArgumentException("Un transfert est limité à 10 000 objets au total.");
 
                     int remaining = requestedCount;
                     List<Thing> available = new List<Thing>(map.listerThings.AllThings);
@@ -721,6 +726,7 @@ namespace RimWorldFrontiers.Sessions
                     reason = "Le transfert doit contenir entre 1 et 64 piles d'objets.";
                     return false;
                 }
+                int totalCount = 0;
                 for (int i = 0; i < offer.Items.Count; i++)
                 {
                     TradeItemStack item = offer.Items[i];
@@ -730,6 +736,12 @@ namespace RimWorldFrontiers.Sessions
                         (def.MadeFromStuff && string.IsNullOrEmpty(item.StuffDefName)))
                     {
                         reason = "Le transfert contient un objet ou une quantité invalide.";
+                        return false;
+                    }
+                    totalCount += item.Count;
+                    if (totalCount > 10000)
+                    {
+                        reason = "Un transfert est limité à 10 000 objets au total.";
                         return false;
                     }
                     if (!string.IsNullOrEmpty(item.StuffDefName) && DefDatabase<ThingDef>.GetNamedSilentFail(item.StuffDefName) == null)
