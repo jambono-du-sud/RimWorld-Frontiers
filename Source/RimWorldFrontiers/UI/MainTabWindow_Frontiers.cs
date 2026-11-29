@@ -80,7 +80,7 @@ namespace RimWorldFrontiers.UI
             y += 30f;
             foreach (var colony in session.Colonies)
             {
-                if (colony.PlayerId == null) continue;
+                if (colony.PlayerId == null || colony.PlayerId == session.LocalPlayerId) continue;
                 Widgets.Label(new Rect(12f, y, 250f, 24f),
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
                 if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
