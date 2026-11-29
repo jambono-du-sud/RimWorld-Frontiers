@@ -397,7 +397,11 @@ namespace RimWorldFrontiers.Sessions
             if (isHost)
             {
                 ActionResult result = actions.Submit(playerId, request, knownPlayers);
-                if (result.Accepted) incomingActions.Add(request);
+                if (!result.Accepted) throw new InvalidOperationException(result.Reason);
+                int targetPeer;
+                if (!registry.TryGetPeerId(targetPlayerId, out targetPeer))
+                    throw new InvalidOperationException("Le joueur cible n'est pas connecté.");
+                SendHostMessage(targetPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = playerName, JsonData = SessionPayloadCodec.Serialize(request) });
                 return;
             }
             SendClientMessage(new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_request", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(request) });
@@ -408,7 +412,13 @@ namespace RimWorldFrontiers.Sessions
             ActionRequest response = new ActionRequest { RequestId = requestId, IsResponse = true, Accept = accept };
             if (isHost)
             {
+                string actorId;
+                string targetId;
+                actions.TryGetParticipants(requestId, out actorId, out targetId);
                 ActionResult result = actions.Respond(requestId, playerId, accept);
+                int actorPeer;
+                if (!string.IsNullOrEmpty(actorId) && registry.TryGetPeerId(actorId, out actorPeer))
+                    SendHostMessage(actorPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(result) });
                 Log.Message("[Frontiers] Réponse locale : " + result.State);
                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
                 return;
