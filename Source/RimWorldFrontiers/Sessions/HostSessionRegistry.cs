@@ -138,6 +138,20 @@ namespace RimWorldFrontiers.Sessions
             return playersByPeer.TryGetValue(peerId, out player) ? player : null;
         }
 
+        public bool TryGetPeerId(string playerId, out int peerId)
+        {
+            foreach (KeyValuePair<int, SessionPlayer> entry in playersByPeer)
+            {
+                if (entry.Value.PlayerId.ToString("N") == playerId)
+                {
+                    peerId = entry.Key;
+                    return true;
+                }
+            }
+            peerId = 0;
+            return false;
+        }
+
         private static ProtocolMessage Reject(string reason)
         {
             return new ProtocolMessage
