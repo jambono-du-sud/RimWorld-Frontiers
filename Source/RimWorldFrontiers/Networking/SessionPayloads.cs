@@ -10,13 +10,13 @@ namespace RimWorldFrontiers.Networking
     [DataContract]
     public sealed class ColonyPresence : IExposable
     {
-        [DataMember(Order = 1)] public string PlayerId { get; set; }
-        [DataMember(Order = 2)] public string PlayerName { get; set; }
-        [DataMember(Order = 3)] public string ColonyName { get; set; }
-        [DataMember(Order = 4)] public int Tile { get; set; }
-        [DataMember(Order = 5)] public int MapTileCount { get; set; }
-        [DataMember(Order = 6)] public string WorldSeed { get; set; }
-        [DataMember(Order = 7)] public long LastSeenUtcTicks { get; set; }
+        [DataMember(Order = 1)] public string PlayerId;
+        [DataMember(Order = 2)] public string PlayerName;
+        [DataMember(Order = 3)] public string ColonyName;
+        [DataMember(Order = 4)] public int Tile;
+        [DataMember(Order = 5)] public int MapTileCount;
+        [DataMember(Order = 6)] public string WorldSeed;
+        [DataMember(Order = 7)] public long LastSeenUtcTicks;
 
         public void ExposeData()
         {
