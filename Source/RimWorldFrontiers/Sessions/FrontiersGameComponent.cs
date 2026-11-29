@@ -15,6 +15,7 @@ namespace RimWorldFrontiers.Sessions
         private LanClient client;
         private HostSessionRegistry registry;
         private readonly HostActionAuthority actions = new HostActionAuthority();
+        private readonly List<ActionRequest> incomingActions = new List<ActionRequest>();
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
         private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
@@ -51,6 +52,7 @@ namespace RimWorldFrontiers.Sessions
             }
         }
         public IList<ColonyPresence> Colonies { get { return colonies.AsReadOnly(); } }
+        public IList<ActionRequest> IncomingActions { get { return incomingActions.AsReadOnly(); } }
         public int Port { get { return port; } }
         public string PlayerName { get { return playerName; } set { playerName = NormalizeName(value); } }
         public string HostAddress { get { return hostAddress; } set { hostAddress = value ?? string.Empty; } }
@@ -188,15 +190,49 @@ namespace RimWorldFrontiers.Sessions
                     {
                         ActionRequest request = SessionPayloadCodec.Deserialize<ActionRequest>(packet.JsonData);
                         SessionPlayer peer = FindSessionPlayer(message.PeerId);
-                        ActionResult result = request.IsResponse
-                            ? actions.Respond(request.RequestId, peer.PlayerId.ToString("N"), request.Accept)
-                            : actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
-                        SendHostMessage(message.PeerId, new ProtocolMessage
+                        if (request.IsResponse)
                         {
-                            Version = ProtocolCodec.CurrentVersion, Type = "action_result",
-                            MessageId = Guid.NewGuid().ToString("N"),
-                            JsonData = SessionPayloadCodec.Serialize(result)
-                        });
+                            string actorId;
+                            string targetId;
+                            actions.TryGetParticipants(request.RequestId, out actorId, out targetId);
+                            ActionResult response = actions.Respond(request.RequestId, peer.PlayerId.ToString("N"), request.Accept);
+                            ProtocolMessage resultPacket = new ProtocolMessage
+                            {
+                                Version = ProtocolCodec.CurrentVersion, Type = "action_result",
+                                MessageId = Guid.NewGuid().ToString("N"),
+                                JsonData = SessionPayloadCodec.Serialize(response)
+                            };
+                            SendHostMessage(message.PeerId, resultPacket);
+                            int actorPeer;
+                            if (!string.IsNullOrEmpty(actorId) && registry.TryGetPeerId(actorId, out actorPeer))
+                                SendHostMessage(actorPeer, resultPacket);
+                        }
+                        else
+                        {
+                            if (request.TargetPlayerId != playerId && !registry.TryGetPeerId(request.TargetPlayerId, out _))
+                            {
+                                ActionResult offline = new ActionResult { RequestId = request.RequestId, Accepted = false, State = "rejected", Reason = "Le joueur cible n'est pas connecté." };
+                                SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(offline) });
+                                continue;
+                            }
+                            ActionResult result = actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
+                            SendHostMessage(message.PeerId, new ProtocolMessage
+                            {
+                                Version = ProtocolCodec.CurrentVersion, Type = "action_result",
+                                MessageId = Guid.NewGuid().ToString("N"),
+                                JsonData = SessionPayloadCodec.Serialize(result)
+                            });
+                            if (result.Accepted)
+                            {
+                                if (request.TargetPlayerId == playerId) incomingActions.Add(request);
+                                else
+                                {
+                                    int targetPeer;
+                                    if (registry.TryGetPeerId(request.TargetPlayerId, out targetPeer))
+                                        SendHostMessage(targetPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = peer.Name, JsonData = SessionPayloadCodec.Serialize(request) });
+                                }
+                            }
+                        }
                     }
                 }
                 catch (Exception ex) { Log.Warning("[Frontiers] Paquet client ignoré : " + ex.Message); }
@@ -237,6 +273,12 @@ namespace RimWorldFrontiers.Sessions
                     {
                         WorldSnapshot snapshot = SessionPayloadCodec.Deserialize<WorldSnapshot>(packet.JsonData);
                         ApplySnapshot(snapshot);
+                    }
+                    else if (packet.Type == "action_incoming")
+                    {
+                        ActionRequest request = SessionPayloadCodec.Deserialize<ActionRequest>(packet.JsonData);
+                        incomingActions.Add(request);
+                        Log.Message("[Frontiers] Nouvelle demande " + request.Kind + " de " + packet.PlayerName + ".");
                     }
                     else if (packet.Type == "action_result")
                     {
@@ -346,6 +388,33 @@ namespace RimWorldFrontiers.Sessions
                     PlayerName = retained[i].Name,
                     ReconnectToken = retained[i].ReconnectToken
                 });
+        }
+
+        public void RequestAction(string targetPlayerId, string kind, string payload)
+        {
+            if (!connected || string.IsNullOrEmpty(targetPlayerId)) throw new InvalidOperationException("Session or target player unavailable.");
+            ActionRequest request = new ActionRequest { RequestId = Guid.NewGuid().ToString("N"), TargetPlayerId = targetPlayerId, Kind = kind, Payload = payload };
+            if (isHost)
+            {
+                ActionResult result = actions.Submit(playerId, request, knownPlayers);
+                if (result.Accepted) incomingActions.Add(request);
+                return;
+            }
+            SendClientMessage(new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_request", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(request) });
+        }
+
+        public void RespondToAction(string requestId, bool accept)
+        {
+            ActionRequest response = new ActionRequest { RequestId = requestId, IsResponse = true, Accept = accept };
+            if (isHost)
+            {
+                ActionResult result = actions.Respond(requestId, playerId, accept);
+                Log.Message("[Frontiers] Réponse locale : " + result.State);
+                incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
+                return;
+            }
+            SendClientMessage(new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_request", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(response) });
+            incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
         }
 
         private void SendHostMessage(int peerId, ProtocolMessage packet)
