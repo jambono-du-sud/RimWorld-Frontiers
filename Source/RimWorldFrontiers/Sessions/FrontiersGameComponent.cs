@@ -465,7 +465,9 @@ namespace RimWorldFrontiers.Sessions
                                 SendHostMessage(actorPeer, resultPacket);
                             else if (actorId == playerId)
                                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == request.RequestId; });
-                            if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && response.Accepted)
+                            if (originalRequest != null && originalRequest.Kind == "caravan_invite" && response.Accepted)
+                                OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
+                            else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && response.Accepted)
                                 BeginTradeTransfer(originalRequest, actorId, targetId);
                             else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                                 RollbackLocalTrade(request.RequestId);
@@ -578,6 +580,10 @@ namespace RimWorldFrontiers.Sessions
                         ActionResult result = SessionPayloadCodec.Deserialize<ActionResult>(packet.JsonData);
                         if (!result.Accepted) RollbackLocalTrade(result.RequestId);
                         Log.Message("[Frontiers] Action " + result.RequestId + " : " + result.State);
+                    }
+                    else if (packet.Type == "caravan_trade_open")
+                    {
+                        OpenCaravanTradeDialog(SessionPayloadCodec.Deserialize<CaravanTradeInvitePayload>(packet.JsonData));
                     }
                     else if (packet.Type == "trade_deliver")
                     {
@@ -1439,7 +1445,9 @@ namespace RimWorldFrontiers.Sessions
                     SendHostMessage(actorPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(result) });
                 Log.Message("[Frontiers] Réponse locale : " + result.State);
                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
-                if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && result.Accepted)
+                if (originalRequest != null && originalRequest.Kind == "caravan_invite" && result.Accepted)
+                    OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
+                else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && result.Accepted)
                     BeginTradeTransfer(originalRequest, actorId, targetId);
                 else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                     RollbackLocalTrade(requestId);
