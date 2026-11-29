@@ -8,7 +8,7 @@
 - Direct TCP over LAN; no Internet backend, account service, matchmaking server or relay.
 
 ## Current development status
-This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots (including live free-colonist counts), saved player identities and reconnect tokens, native remote factions and settlements on the world map, a strict world/scenario/mod/DLC compatibility fingerprint, and host-mediated escrowed item transfers for trade offers.
+This branch adds a pre-game Multiplayer entry point and LAN lobby manager (available from the RimWorld start screen before a world is loaded), alongside the in-game Frontiers LAN tab and host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots (including live free-colonist counts), saved player identities and reconnect tokens, native remote factions and settlements on the world map, a strict world/scenario/mod/DLC compatibility fingerprint, and host-mediated escrowed item transfers for trade offers.
 
 **It is not yet a complete playable multiplayer mod.** Remote colonies now have distinct native RimWorld factions and native Settlement world objects, with stable player-to-faction references persisted in the save. Their colony maps, pawns, inventories and simulation are still not hosted or synchronized; entering/attacking these settlements is not yet a multiplayer battle. Trade now moves supported basic item stacks after target approval, using local escrow, serialized item data, host-persisted transfer state, delivery acknowledgements and rollback on rejection/failure. Complex ThingComps, corpses, minified items, reciprocal barter demands and a narrow crash-during-save recovery window are not covered. Raid acceptance still does not start a synchronized battle, battle results do not reconcile pawns/loot, and prisoner transfer does not move a Pawn between saves. CI builds pass, but two-client in-game LAN testing is still required.
 
@@ -21,6 +21,12 @@ This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a 
 - Source/RimWorldFrontiers/Sessions/WorldCompatibilityFingerprint.cs: deterministic world, scenario and active mod/DLC compatibility fingerprint.
 - Source/RimWorldFrontiers/Networking/SessionPayloads.cs: serializable colony presence, world snapshots, action DTOs and trade item/delivery payloads.
 - Defs/MainButtonDefs/FrontiersMainButton.xml and Defs/WorldObjectDefs/RemoteColony.xml: LAN tab and persistent remote marker definitions.
+
+## Pre-game multiplayer lobby
+
+The start screen now exposes a Frontiers Multiplayer window. The host can create a LAN lobby, clients can join by address and port, and the host can freeze the participant roster. Player IDs and reconnect tokens are stored locally so an original participant can reconnect after a disconnect. Once frozen, new identities are rejected; the native world-creation and save-selection progression is blocked until every roster member is connected again.
+
+This is an initial lobby foundation, not a finished world browser: it currently manages one live lobby at a time and does not yet discover LAN sessions automatically, catalogue multiple world saves, transfer a host-generated world file, or persist a complete lobby/world manifest across application restarts. Two-client in-game testing remains required.
 
 ## World compatibility
 Each participant must currently load their own local copy of the same world. The host rejects colony-presence updates unless a SHA-256 fingerprint matches across the world seed, tile count, planet coverage, rainfall, temperature, population, landmark density, initial map size, pollution, world faction selection, scenario parts/settings, and active mod/DLC package IDs, versions and load order. This is a strict compatibility gate, not a world transfer mechanism: the host does not yet generate or distribute the planet itself.
