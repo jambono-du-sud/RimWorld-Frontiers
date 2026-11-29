@@ -102,7 +102,7 @@ namespace RimWorldFrontiers.UI
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ", " + colony.FreeColonists + " colons)");
                 if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Cadeau"))
                 {
-                    try { session.RequestGift(colony.PlayerId, actionDetails); }
+                    try { Find.WindowStack.Add(new Dialog_FrontiersGift(session, colony.PlayerId, colony.PlayerName)); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 if (Widgets.ButtonText(new Rect(385f, y, 110f, 24f), "Commerce"))
