@@ -24,6 +24,8 @@ namespace RimWorldFrontiers.Sessions
         private List<TradeTransferRecord> tradeTransfers = new List<TradeTransferRecord>();
         private List<string> completedInboundTradeIds = new List<string>();
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
+        private List<FrontiersCaravanPresence> remoteCaravans = new List<FrontiersCaravanPresence>();
+        private List<LocalCaravanRoute> localCaravanRoutes = new List<LocalCaravanRoute>();
         private List<RemotePlayerRecord> remotePlayers = new List<RemotePlayerRecord>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
         private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
@@ -79,6 +81,8 @@ namespace RimWorldFrontiers.Sessions
             }
         }
         public IList<ColonyPresence> Colonies { get { return colonies.AsReadOnly(); } }
+        public IList<FrontiersCaravanPresence> RemoteCaravans { get { return remoteCaravans.AsReadOnly(); } }
+        public IList<Caravan> LocalCaravans { get { return Find.WorldObjects == null ? (IList<Caravan>)new List<Caravan>() : Find.WorldObjects.Caravans; } }
         public IList<ActionRequest> IncomingActions { get { return incomingActions.AsReadOnly(); } }
         public int Port { get { return port; } }
         public string PlayerName { get { return playerName; } set { playerName = NormalizeName(value); } }
@@ -221,6 +225,7 @@ namespace RimWorldFrontiers.Sessions
         public override void GameComponentTick()
         {
             base.GameComponentTick();
+            UpdateLocalCaravanRoutes();
             if (host != null) DrainHostMessages();
             if (client != null)
             {
@@ -410,6 +415,18 @@ namespace RimWorldFrontiers.Sessions
                         {
                             presence.PlayerId = peer.PlayerId.ToString("N");
                             presence.PlayerName = peer.Name;
+                            if (presence.Caravans == null) presence.Caravans = new List<FrontiersCaravanPresence>();
+                            for (int ci = presence.Caravans.Count - 1; ci >= 0; ci--)
+                            {
+                                FrontiersCaravanPresence cp = presence.Caravans[ci];
+                                ColonyPresence targetPresence = cp == null ? null : colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == cp.TargetPlayerId; });
+                                if (cp == null || string.IsNullOrEmpty(cp.CaravanId) || targetPresence == null || targetPresence.PlayerId == peer.PlayerId.ToString("N"))
+                                { presence.Caravans.RemoveAt(ci); continue; }
+                                cp.OwnerPlayerId = peer.PlayerId.ToString("N");
+                                cp.OwnerName = peer.Name;
+                                cp.TargetTile = targetPresence.Tile;
+                                cp.TargetColonyName = targetPresence.ColonyName;
+                            }
                             if (presence.WorldSeed != worldSeed || presence.MapTileCount != worldTileCount || presence.WorldFingerprint != worldFingerprint || presence.Tile < 0 || presence.Tile >= worldTileCount)
                             {
                                 SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "world_mismatch", MessageId = Guid.NewGuid().ToString("N"), Error = "Le monde, le scénario, les DLC ou la liste/ordre des mods ne correspondent pas à l'hôte. Recréez la partie avec la configuration exacte." });
@@ -417,6 +434,7 @@ namespace RimWorldFrontiers.Sessions
                             }
                             UpsertColony(presence);
                             SyncWorldMarkers();
+                            SyncRemoteCaravanMarkers();
                             PublishSnapshot();
                         }
                     }
@@ -588,7 +606,8 @@ namespace RimWorldFrontiers.Sessions
                 WorldSeed = worldSeed,
                 WorldFingerprint = worldFingerprint,
                 FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount,
-                LastSeenUtcTicks = DateTime.UtcNow.Ticks
+                LastSeenUtcTicks = DateTime.UtcNow.Ticks,
+                Caravans = BuildLocalCaravanPresence()
             };
             UpsertColony(presence);
         }
@@ -601,7 +620,8 @@ namespace RimWorldFrontiers.Sessions
                 PlayerId = playerId, PlayerName = playerName,
                 ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
                 Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
-                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount, LastSeenUtcTicks = DateTime.UtcNow.Ticks
+                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount, LastSeenUtcTicks = DateTime.UtcNow.Ticks,
+                Caravans = BuildLocalCaravanPresence()
             };
             SendClientMessage(new ProtocolMessage
             {
@@ -620,6 +640,10 @@ namespace RimWorldFrontiers.Sessions
                 TileCount = worldTileCount, WorldFingerprint = worldFingerprint, Revision = ++snapshotRevision
             };
             snapshot.Colonies.AddRange(colonies);
+            for (int i = 0; i < colonies.Count; i++)
+                if (colonies[i] != null && colonies[i].Caravans != null)
+                    snapshot.Caravans.AddRange(colonies[i].Caravans);
+            SyncRemoteCaravanMarkers();
             ProtocolMessage packet = new ProtocolMessage
             {
                 Version = ProtocolCodec.CurrentVersion, Type = "world_snapshot",
@@ -641,7 +665,10 @@ namespace RimWorldFrontiers.Sessions
             worldCompatible = true;
             colonies.Clear();
             if (snapshot.Colonies != null) colonies.AddRange(snapshot.Colonies);
+            remoteCaravans.Clear();
+            if (snapshot.Caravans != null) remoteCaravans.AddRange(snapshot.Caravans);
             SyncWorldMarkers();
+            SyncRemoteCaravanMarkers();
         }
 
         private void SyncWorldMarkers()
@@ -752,6 +779,83 @@ namespace RimWorldFrontiers.Sessions
             Find.FactionManager.Add(faction);
             faction.TryGenerateNewLeader();
             record.Faction = faction;
+        }
+
+        public void SendCaravanToColony(string caravanLoadId, string targetPlayerId)
+        {
+            if (!connected || !worldCompatible || string.IsNullOrEmpty(caravanLoadId) || string.IsNullOrEmpty(targetPlayerId))
+                throw new InvalidOperationException("Session indisponible ou destination invalide.");
+            ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == targetPlayerId; });
+            if (target == null || target.Tile < 0 || target.Tile >= Find.WorldGrid.TilesCount)
+                throw new InvalidOperationException("Destination absente de la carte du monde.");
+            Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == caravanLoadId; });
+            if (caravan == null) throw new InvalidOperationException("Cette caravane n'existe plus sur votre carte du monde.");
+            if (caravan.pather == null) throw new InvalidOperationException("La caravane ne possède pas de navigateur valide.");
+            caravan.pather.StartPath(target.Tile);
+            LocalCaravanRoute route = localCaravanRoutes.Find(delegate(LocalCaravanRoute item) { return item != null && item.CaravanLoadId == caravanLoadId; });
+            if (route == null) { route = new LocalCaravanRoute { CaravanLoadId = caravanLoadId }; localCaravanRoutes.Add(route); }
+            route.TargetPlayerId = targetPlayerId; route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName;
+            route.Arrived = caravan.Tile == target.Tile;
+            Log.Message("[Frontiers] La caravane " + caravan.Label + " part vers " + target.ColonyName + ".");
+            RefreshLocalColony();
+            if (isHost) PublishSnapshot(); else SendClientPresence();
+        }
+
+        private void UpdateLocalCaravanRoutes()
+        {
+            if (!connected || Find.WorldObjects == null) return;
+            for (int i = localCaravanRoutes.Count - 1; i >= 0; i--)
+            {
+                LocalCaravanRoute route = localCaravanRoutes[i];
+                Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
+                if (caravan == null) { localCaravanRoutes.RemoveAt(i); continue; }
+                ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == route.TargetPlayerId; });
+                if (target != null) { route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName; }
+                bool arrived = target != null && caravan.Tile == target.Tile && (caravan.pather == null || !caravan.pather.Moving);
+                if (arrived && !route.Arrived) Log.Message("[Frontiers] La caravane " + caravan.Label + " est arrivée à " + route.TargetColonyName + ".");
+                route.Arrived = arrived;
+            }
+        }
+
+        private List<FrontiersCaravanPresence> BuildLocalCaravanPresence()
+        {
+            List<FrontiersCaravanPresence> result = new List<FrontiersCaravanPresence>();
+            if (Find.WorldObjects == null) return result;
+            for (int i = 0; i < localCaravanRoutes.Count; i++)
+            {
+                LocalCaravanRoute route = localCaravanRoutes[i];
+                Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
+                if (caravan == null) continue;
+                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived });
+            }
+            return result;
+        }
+
+        private void SyncRemoteCaravanMarkers()
+        {
+            if (Find.WorldObjects == null || string.IsNullOrEmpty(playerId)) return;
+            HashSet<string> wanted = new HashSet<string>();
+            for (int i = 0; i < remoteCaravans.Count; i++)
+            {
+                FrontiersCaravanPresence presence = remoteCaravans[i];
+                if (presence == null || presence.OwnerPlayerId == playerId || string.IsNullOrEmpty(presence.RouteId) || presence.Tile < 0 || presence.Tile >= Find.WorldGrid.TilesCount) continue;
+                wanted.Add(presence.RouteId);
+                RemoteCaravanMarker marker = null;
+                foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects)
+                { RemoteCaravanMarker candidate = worldObject as RemoteCaravanMarker; if (candidate != null && candidate.RouteId == presence.RouteId) { marker = candidate; break; } }
+                if (marker == null)
+                {
+                    WorldObjectDef def = DefDatabase<WorldObjectDef>.GetNamedSilentFail("Frontiers_RemoteCaravan");
+                    if (def == null) { Log.Error("[Frontiers] Définition Frontiers_RemoteCaravan introuvable."); return; }
+                    marker = WorldObjectMaker.MakeWorldObject(def) as RemoteCaravanMarker;
+                    if (marker == null) continue;
+                    Find.WorldObjects.Add(marker);
+                }
+                marker.RouteId = presence.RouteId; marker.OwnerPlayerId = presence.OwnerPlayerId; marker.OwnerName = presence.OwnerName; marker.CaravanLabel = presence.CaravanLabel; marker.TargetColonyName = presence.TargetColonyName; marker.PawnCount = presence.PawnCount; marker.Moving = presence.Moving; marker.Arrived = presence.Arrived; marker.Tile = presence.Tile;
+            }
+            List<RemoteCaravanMarker> stale = new List<RemoteCaravanMarker>();
+            foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects) { RemoteCaravanMarker marker = worldObject as RemoteCaravanMarker; if (marker != null && !wanted.Contains(marker.RouteId)) stale.Add(marker); }
+            for (int i = 0; i < stale.Count; i++) Find.WorldObjects.Remove(stale[i]);
         }
 
         private void UpsertColony(ColonyPresence presence)
@@ -1302,6 +1406,8 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref worldCompatible, "frontiersWorldCompatible", true);
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
+            Scribe_Collections.Look(ref remoteCaravans, "frontiersRemoteCaravans", LookMode.Deep);
+            Scribe_Collections.Look(ref localCaravanRoutes, "frontiersLocalCaravanRoutes", LookMode.Deep);
             Scribe_Collections.Look(ref remotePlayers, "frontiersRemotePlayers", LookMode.Deep);
             Scribe_Collections.Look(ref localTradeEscrows, "frontiersLocalTradeEscrows", LookMode.Deep);
             Scribe_Collections.Look(ref tradeTransfers, "frontiersTradeTransfers", LookMode.Deep);
@@ -1309,6 +1415,8 @@ namespace RimWorldFrontiers.Sessions
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 if (colonies == null) colonies = new List<ColonyPresence>();
+                if (remoteCaravans == null) remoteCaravans = new List<FrontiersCaravanPresence>();
+                if (localCaravanRoutes == null) localCaravanRoutes = new List<LocalCaravanRoute>();
                 if (remotePlayers == null) remotePlayers = new List<RemotePlayerRecord>();
                 if (localTradeEscrows == null) localTradeEscrows = new List<LocalTradeEscrow>();
                 if (tradeTransfers == null) tradeTransfers = new List<TradeTransferRecord>();
