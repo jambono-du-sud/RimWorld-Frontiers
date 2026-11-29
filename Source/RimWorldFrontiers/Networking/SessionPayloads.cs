@@ -94,13 +94,26 @@ namespace RimWorldFrontiers.Networking
         }
     }
     [DataContract]
-    public sealed class TradeItemStack
+    public sealed class TradeItemStack : IExposable
     {
         [DataMember(Order = 1)] public string DefName { get; set; }
         [DataMember(Order = 2)] public string StuffDefName { get; set; }
         [DataMember(Order = 3)] public int Count { get; set; }
         [DataMember(Order = 4)] public int Quality { get; set; }
         [DataMember(Order = 5)] public int HitPoints { get; set; }
+
+        public void ExposeData()
+        {
+            string defName = DefName, stuffDefName = StuffDefName;
+            int count = Count, quality = Quality, hitPoints = HitPoints;
+            Scribe_Values.Look(ref defName, "defName");
+            Scribe_Values.Look(ref stuffDefName, "stuffDefName");
+            Scribe_Values.Look(ref count, "count");
+            Scribe_Values.Look(ref quality, "quality", -1);
+            Scribe_Values.Look(ref hitPoints, "hitPoints");
+            DefName = defName; StuffDefName = stuffDefName;
+            Count = count; Quality = quality; HitPoints = hitPoints;
+        }
     }
 
     [DataContract]
