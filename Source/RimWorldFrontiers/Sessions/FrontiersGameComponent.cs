@@ -476,6 +476,16 @@ namespace RimWorldFrontiers.Sessions
                 }
             }
 
+            // Remove legacy marker objects from saves created by the previous prototype.
+            List<RemoteColonyMarker> legacyMarkers = new List<RemoteColonyMarker>();
+            foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects)
+            {
+                RemoteColonyMarker marker = worldObject as RemoteColonyMarker;
+                if (marker != null) legacyMarkers.Add(marker);
+            }
+            for (int i = 0; i < legacyMarkers.Count; i++)
+                if (legacyMarkers[i].Spawned) Find.WorldObjects.Remove(legacyMarkers[i]);
+
             // Remove only the world settlement when a peer disappears. Keep its faction identity
             // in the save so the same player can reconnect without creating a duplicate faction.
             for (int i = remotePlayers.Count - 1; i >= 0; i--)
@@ -502,8 +512,8 @@ namespace RimWorldFrontiers.Sessions
             // It is made visible and given its leader before being registered in the world.
             faction.hidden = false;
             faction.Name = string.IsNullOrEmpty(presence.PlayerName) ? "Frontiers " + presence.PlayerId : presence.PlayerName;
-            faction.TryGenerateNewLeader();
             Find.FactionManager.Add(faction);
+            faction.TryGenerateNewLeader();
             record.Faction = faction;
         }
 
