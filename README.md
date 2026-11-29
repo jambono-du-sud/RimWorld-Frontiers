@@ -44,3 +44,10 @@ See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md and Docs/LAN-ARCHITECTUR
 ## Builds and releases
 - Pull-request builds upload an installable `RimWorldFrontiers-1.6.zip` workflow artifact.
 - Pushing a version branch named `v*` runs the release workflow and publishes a GitHub **pre-release** with the installable ZIP. Releases remain marked pre-release until two-client in-game testing validates the mod.
+
+
+## Lobby Frontiers — identité et préparation
+
+Avant de créer un monde multijoueur, chaque joueur peut définir l'identité de sa colonie (nom, emblème, couleur et devise). L'hôte verrouille ensuite le roster et chaque joueur doit confirmer « Je suis prêt » ; la création du monde reste bloquée tant que tous les membres inscrits ne sont pas connectés et prêts.
+
+Dans la partie, l'onglet Frontiers permet déjà les propositions de commerce, diplomatie et conflit. La demande d'aide est une notification/coordination entre joueurs : elle ne téléporte pas automatiquement des colons et ne crée pas encore de caravane synchronisée. Les transferts de caravanes et leurs conséquences sur la carte du monde nécessitent une intégration de simulation dédiée.
