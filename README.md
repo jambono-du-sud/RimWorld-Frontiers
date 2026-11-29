@@ -24,7 +24,7 @@ This branch adds a pre-game Multiplayer entry point and LAN lobby manager (avail
 
 ## Pre-game multiplayer lobby
 
-The start screen now exposes a Frontiers Multiplayer window. The host can create a LAN lobby, clients can join by address and port, and the host can freeze the participant roster. Player IDs and reconnect tokens are stored locally so an original participant can reconnect after a disconnect. Once frozen, new identities are rejected; the native world-creation and save-selection progression is blocked until every roster member is connected again.
+The start screen now exposes a Frontiers Multiplayer window. The host can create a LAN lobby, clients can join by address and port, and the host can freeze the participant roster. Player IDs, reconnect tokens and the locked participant manifest are stored locally so an original participant can reconnect after a disconnect or application restart. The native page progression is blocked while a locked manifest is offline or incomplete. Once frozen, new identities are rejected.
 
 This is an initial lobby foundation, not a finished world browser: it currently manages one live lobby at a time and does not yet discover LAN sessions automatically, catalogue multiple world saves, transfer a host-generated world file, or persist a complete lobby/world manifest across application restarts. Two-client in-game testing remains required.
 
