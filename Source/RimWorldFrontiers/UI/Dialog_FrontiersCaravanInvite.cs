@@ -24,7 +24,7 @@ namespace RimWorldFrontiers.UI
             closeOnCancel = false;
         }
 
-        public override Vector2 InitialSize { get { return new Vector2(560f, 520f); } }
+        public override Vector2 InitialSize { get { return new Vector2(560f, 600f); } }
 
         public override void DoWindowContents(Rect inRect)
         {
@@ -37,7 +37,7 @@ namespace RimWorldFrontiers.UI
             Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Pions et animaux :");
             y += 25f;
             if (manifest.PawnLabels != null)
-                for (int i = 0; i < manifest.PawnLabels.Count && i < 10; i++)
+                for (int i = 0; i < manifest.PawnLabels.Count && i < 6; i++)
                 {
                     Widgets.Label(new Rect(12f, y, inRect.width - 24f, 20f), "• " + manifest.PawnLabels[i]);
                     y += 20f;
@@ -48,7 +48,7 @@ namespace RimWorldFrontiers.UI
             if (manifest.Cargo == null || manifest.Cargo.Count == 0)
                 Widgets.Label(new Rect(12f, y, inRect.width - 24f, 22f), "Aucune marchandise répertoriée.");
             else
-                for (int i = 0; i < manifest.Cargo.Count && i < 8; i++)
+                for (int i = 0; i < manifest.Cargo.Count && i < 5; i++)
                 {
                     TradeItemStack item = manifest.Cargo[i];
                     Widgets.Label(new Rect(12f, y, inRect.width - 24f, 20f), item.DefName + " × " + item.Count);
