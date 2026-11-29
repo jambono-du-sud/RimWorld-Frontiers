@@ -665,6 +665,8 @@ namespace RimWorldFrontiers.Sessions
                         Thing source = available[j];
                         if (source == null || !source.Spawned || source.def != requestedDef || source.stackCount <= 0)
                             continue;
+                        if (source is MinifiedThing || source is Corpse)
+                            throw new InvalidOperationException("Les objets encapsulés ou les cadavres ne peuvent pas être transférés.");
                         if (!HasOnlySerializableComps(source))
                             throw new InvalidOperationException("Cet objet possède des composants spéciaux non sérialisables par le transfert Frontiers : " + source.LabelShort);
                         int amount = Math.Min(remaining, source.stackCount);
