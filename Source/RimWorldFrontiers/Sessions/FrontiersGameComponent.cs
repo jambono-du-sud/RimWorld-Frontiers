@@ -15,9 +15,9 @@ namespace RimWorldFrontiers.Sessions
         private LanClient client;
         private HostSessionRegistry registry;
         private readonly HostActionAuthority actions = new HostActionAuthority();
-        private readonly List<ColonyPresence> colonies = new List<ColonyPresence>();
+        private List<ColonyPresence> colonies = new List<ColonyPresence>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
-        private readonly List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
+        private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private string sessionId;
         private string playerId;
@@ -73,6 +73,7 @@ namespace RimWorldFrontiers.Sessions
             reconnectToken = Guid.NewGuid().ToString("N");
             knownPlayers.Clear();
             knownPlayers.Add(playerId);
+            for (int i = 0; i < savedPlayers.Count; i++) knownPlayers.Add(savedPlayers[i].PlayerId);
             host = new HostServer(IPAddress.Any, port);
             host.Start();
             isHost = true;
@@ -164,6 +165,7 @@ namespace RimWorldFrontiers.Sessions
                             }
                         }
                         SendHostMessage(message.PeerId, response);
+                        if (accepted) PublishSnapshot();
                     }
                     else if (packet.Type == "colony_presence" && IsRegisteredPeer(message.PeerId))
                     {
@@ -173,6 +175,11 @@ namespace RimWorldFrontiers.Sessions
                         {
                             presence.PlayerId = peer.PlayerId.ToString("N");
                             presence.PlayerName = peer.Name;
+                            if (presence.WorldSeed != worldSeed || presence.MapTileCount != worldTileCount || presence.Tile < 0 || presence.Tile >= worldTileCount)
+                            {
+                                SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "world_mismatch", MessageId = Guid.NewGuid().ToString("N"), Error = "La graine ou la taille de la planète ne correspond pas à l'hôte. Recréez la partie avec la même génération du monde." });
+                                continue;
+                            }
                             UpsertColony(presence);
                             PublishSnapshot();
                         }
@@ -181,7 +188,9 @@ namespace RimWorldFrontiers.Sessions
                     {
                         ActionRequest request = SessionPayloadCodec.Deserialize<ActionRequest>(packet.JsonData);
                         SessionPlayer peer = FindSessionPlayer(message.PeerId);
-                        ActionResult result = actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
+                        ActionResult result = request.IsResponse
+                            ? actions.Respond(request.RequestId, peer.PlayerId.ToString("N"), request.Accept)
+                            : actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
                         SendHostMessage(message.PeerId, new ProtocolMessage
                         {
                             Version = ProtocolCodec.CurrentVersion, Type = "action_result",
@@ -219,6 +228,10 @@ namespace RimWorldFrontiers.Sessions
                         connecting = false;
                         connected = false;
                         Log.Warning("[Frontiers] Connexion refusée : " + packet.Error);
+                    }
+                    else if (packet.Type == "world_mismatch")
+                    {
+                        Log.Warning("[Frontiers] Monde incompatible : " + packet.Error);
                     }
                     else if (packet.Type == "world_snapshot")
                     {
@@ -316,9 +329,7 @@ namespace RimWorldFrontiers.Sessions
         private SessionPlayer FindSessionPlayer(int peerId)
         {
             if (registry == null) return null;
-            IList<SessionPlayer> players = registry.GetPlayersSnapshot();
-            for (int i = 0; i < players.Count; i++) if (players[i].PeerId == peerId) return players[i];
-            return null;
+            return registry.GetPlayerForPeer(peerId);
         }
 
         private bool IsRegisteredPeer(int peerId) { return registry != null && registry.GetPlayerForPeer(peerId) != null; }
@@ -384,9 +395,14 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
-                if (colonies == null) colonies.Clear();
-                if (savedPlayers == null) savedPlayers.Clear();
-                if (!isHost) knownPlayers.Clear();
+                if (colonies == null) colonies = new List<ColonyPresence>();
+                if (savedPlayers == null) savedPlayers = new List<SessionPlayerSaveData>();
+                knownPlayers.Clear();
+                if (isHost && !string.IsNullOrEmpty(playerId))
+                {
+                    knownPlayers.Add(playerId);
+                    for (int i = 0; i < savedPlayers.Count; i++) knownPlayers.Add(savedPlayers[i].PlayerId);
+                }
             }
             // Socket objects are intentionally never serialized. A loaded save must reconnect explicitly.
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
