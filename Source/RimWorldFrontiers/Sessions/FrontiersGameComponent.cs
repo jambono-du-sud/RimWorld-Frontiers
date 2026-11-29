@@ -821,6 +821,8 @@ namespace RimWorldFrontiers.Sessions
             caravan.pather.StartPath(new PlanetTile(target.Tile), null, false, false);
             LocalCaravanRoute route = localCaravanRoutes.Find(delegate(LocalCaravanRoute item) { return item != null && item.CaravanLoadId == caravanLoadId; });
             if (route == null) { route = new LocalCaravanRoute { CaravanLoadId = caravanLoadId }; localCaravanRoutes.Add(route); }
+            // A new explicit dispatch is a new visit, even when the same caravan returns to the same colony.
+            route.RouteVisitId = Guid.NewGuid().ToString("N");
             route.TargetPlayerId = targetPlayerId; route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName;
             route.Arrived = caravan.Tile == new PlanetTile(target.Tile);
             Log.Message("[Frontiers] La caravane " + caravan.Label + " part vers " + target.ColonyName + ".");
@@ -942,7 +944,7 @@ namespace RimWorldFrontiers.Sessions
                 LocalCaravanRoute route = localCaravanRoutes[i];
                 Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
                 if (caravan == null) continue;
-                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived, Cargo = BuildCaravanCargo(caravan), PawnLabels = BuildCaravanPawnLabels(caravan) });
+                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, RouteVisitId = route.RouteVisitId, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived, Cargo = BuildCaravanCargo(caravan), PawnLabels = BuildCaravanPawnLabels(caravan) });
             }
             return result;
         }
