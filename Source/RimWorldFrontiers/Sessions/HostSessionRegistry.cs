@@ -8,6 +8,7 @@ namespace RimWorldFrontiers.Sessions
     public sealed class HostSessionRegistry
     {
         private readonly Dictionary<int, SessionPlayer> playersByPeer = new Dictionary<int, SessionPlayer>();
+        private readonly Dictionary<string, SessionPlayer> retainedPlayersByToken = new Dictionary<string, SessionPlayer>(StringComparer.Ordinal);
         private readonly HashSet<int> connectedPeers = new HashSet<int>();
 
         public Guid SessionId { get; private set; }
@@ -22,6 +23,20 @@ namespace RimWorldFrontiers.Sessions
                 throw new ArgumentException("Host player name is too long.", nameof(hostPlayerName));
             SessionId = Guid.NewGuid();
             HostPlayerId = Guid.NewGuid();
+        }
+
+        public void RestorePlayer(string playerId, string name, string reconnectToken)
+        {
+            Guid parsed;
+            if (!Guid.TryParse(playerId, out parsed) || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(reconnectToken))
+                return;
+            SessionPlayer player = new SessionPlayer(0, parsed, name, false, reconnectToken);
+            retainedPlayersByToken[reconnectToken] = player;
+        }
+
+        public IList<SessionPlayer> GetRetainedPlayers()
+        {
+            return new List<SessionPlayer>(retainedPlayersByToken.Values).AsReadOnly();
         }
 
         public void OnPeerConnected(int peerId)
@@ -40,7 +55,6 @@ namespace RimWorldFrontiers.Sessions
         {
             response = null;
             if (!connectedPeers.Contains(peerId)) return false;
-
             if (playersByPeer.ContainsKey(peerId))
             {
                 response = Reject("This connection has already completed its handshake.");
@@ -61,16 +75,46 @@ namespace RimWorldFrontiers.Sessions
                 response = Reject("Player name is missing or too long.");
                 return false;
             }
+            if (!string.IsNullOrEmpty(hello.SessionId) && hello.SessionId != SessionId.ToString("N"))
+            {
+                response = Reject("The saved reconnect token belongs to a different session.");
+                return false;
+            }
 
-            Guid playerId = Guid.NewGuid();
-            playersByPeer.Add(peerId, new SessionPlayer(peerId, playerId, hello.PlayerName.Trim(), false));
+            SessionPlayer player = null;
+            if (!string.IsNullOrEmpty(hello.ReconnectToken))
+            {
+                if (!retainedPlayersByToken.TryGetValue(hello.ReconnectToken, out player))
+                {
+                    response = Reject("Reconnect token is invalid or expired.");
+                    return false;
+                }
+                player = new SessionPlayer(peerId, player.PlayerId, player.Name, false, player.ReconnectToken);
+                retainedPlayersByToken[hello.ReconnectToken] = player;
+            }
+            else
+            {
+                foreach (SessionPlayer existing in retainedPlayersByToken.Values)
+                {
+                    if (string.Equals(existing.Name, hello.PlayerName.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        response = Reject("That player name is already registered in this session.");
+                        return false;
+                    }
+                }
+                player = new SessionPlayer(peerId, Guid.NewGuid(), hello.PlayerName.Trim(), false, Guid.NewGuid().ToString("N"));
+                retainedPlayersByToken[player.ReconnectToken] = player;
+            }
+
+            playersByPeer.Add(peerId, player);
             response = new ProtocolMessage
             {
                 Version = ProtocolCodec.CurrentVersion,
                 Type = "welcome",
                 MessageId = Guid.NewGuid().ToString("N"),
-                PlayerId = playerId.ToString("N"),
-                SessionId = SessionId.ToString("N")
+                PlayerId = player.PlayerId.ToString("N"),
+                SessionId = SessionId.ToString("N"),
+                ReconnectToken = player.ReconnectToken
             };
             return true;
         }
@@ -78,9 +122,16 @@ namespace RimWorldFrontiers.Sessions
         public IList<SessionPlayer> GetPlayersSnapshot()
         {
             List<SessionPlayer> result = new List<SessionPlayer>();
-            result.Add(new SessionPlayer(0, HostPlayerId, HostPlayerName, true));
-            foreach (SessionPlayer player in playersByPeer.Values) result.Add(player);
+            result.Add(new SessionPlayer(0, HostPlayerId, HostPlayerName, true, null));
+            foreach (SessionPlayer player in retainedPlayersByToken.Values)
+                result.Add(player);
             return result.AsReadOnly();
+        }
+
+        public SessionPlayer GetPlayerForPeer(int peerId)
+        {
+            SessionPlayer player;
+            return playersByPeer.TryGetValue(peerId, out player) ? player : null;
         }
 
         private static ProtocolMessage Reject(string reason)
@@ -101,13 +152,15 @@ namespace RimWorldFrontiers.Sessions
         public Guid PlayerId { get; private set; }
         public string Name { get; private set; }
         public bool IsHost { get; private set; }
+        public string ReconnectToken { get; private set; }
 
-        public SessionPlayer(int peerId, Guid playerId, string name, bool isHost)
+        public SessionPlayer(int peerId, Guid playerId, string name, bool isHost, string reconnectToken)
         {
             PeerId = peerId;
             PlayerId = playerId;
             Name = name;
             IsHost = isHost;
+            ReconnectToken = reconnectToken;
         }
     }
 }
