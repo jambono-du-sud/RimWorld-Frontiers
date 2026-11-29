@@ -38,6 +38,22 @@ The current gift pipeline is an inventory transfer between online players; it is
 4. Check caravan mass capacity before commit; cancel atomically if purchases cannot be carried. Deposit recipient goods into valid storage cells, falling back to ground placement when no storage accepts them.
 5. Add pawn/animal transfer only after the item transaction is stable, with a second explicit confirmation for colonists.
 
+## Implemented in the arrival-invitation milestone
+
+- The caravan presence packet now carries a bounded, serializable manifest of ordinary caravan goods and labels for caravan pawns/animals.
+- When the host confirms that a caravan is stopped on the destination colony tile, it creates one persistent invitation for the destination player.
+- The destination player receives a modal invitation with the caravan owner, pawn/animal roster, and cargo summary, and can accept or refuse.
+- Acceptance opens a caravan trade window for both participants. Each participant can send a resource-transfer proposal through the existing escrow, recipient acceptance, delivery acknowledgement, and rollback flow.
+- Invitation IDs are persisted by the host to avoid repeatedly prompting for the same arrival after a save/reload.
+- No raid, attack, combat arrival, or pawn/animal transfer is enabled.
+
+## Remaining trade limitations
+
+- Offers in this milestone are independent one-way resource transfers; this is not yet a single jointly negotiated trade contract.
+- The cargo manifest is informational. Actual caravan inventory is not yet escrowed or exchanged, and the window's transfer proposal currently reserves goods from the player's colony map.
+- Vanilla social trade pricing, silver-plus-barter balance, caravan mass-capacity validation, offer revisions, and mutual final confirmation are still pending.
+- Colonist/animal transfer remains disabled and requires a separate confirmation design.
+
 ## Current implementation branch
 
 The inventory gift picker and the host-validated gift escrow/delivery path are present in PR #6. PR #6 also includes its prerequisite session-pause and colony-identity branches in its diff against `main`; merge the prerequisite PRs in order and rebase/re-target before final integration.
