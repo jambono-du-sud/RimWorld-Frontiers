@@ -17,6 +17,7 @@ namespace RimWorldFrontiers.Sessions
         private readonly HostActionAuthority actions = new HostActionAuthority();
         private readonly List<ColonyPresence> colonies = new List<ColonyPresence>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
+        private readonly List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private string sessionId;
         private string playerId;
@@ -32,7 +33,7 @@ namespace RimWorldFrontiers.Sessions
         private long snapshotRevision;
         private int lastPresenceTick = -600;
 
-        public FrontiersGameComponent(Game game) : base()
+        public FrontiersGameComponent(Game game) : base(game)
         {
             this.game = game;
         }
@@ -61,7 +62,12 @@ namespace RimWorldFrontiers.Sessions
             playerName = NormalizeName(playerName);
             worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
             worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
-            registry = new HostSessionRegistry(playerName);
+            Guid savedSession;
+            Guid savedHostPlayer;
+            bool hasSavedSession = Guid.TryParse(sessionId, out savedSession) && Guid.TryParse(playerId, out savedHostPlayer);
+            registry = hasSavedSession ? new HostSessionRegistry(playerName, savedSession, savedHostPlayer) : new HostSessionRegistry(playerName);
+            for (int i = 0; i < savedPlayers.Count; i++)
+                registry.RestorePlayer(savedPlayers[i].PlayerId, savedPlayers[i].PlayerName, savedPlayers[i].ReconnectToken);
             sessionId = registry.SessionId.ToString("N");
             playerId = registry.HostPlayerId.ToString("N");
             reconnectToken = Guid.NewGuid().ToString("N");
@@ -90,7 +96,7 @@ namespace RimWorldFrontiers.Sessions
             try
             {
                 await newClient.ConnectAsync(hostAddress, port, lifetime.Token).ConfigureAwait(false);
-                await newClient.SendAsync(ProtocolCodec.Serialize(ProtocolCodec.CreateHello(playerName)), lifetime.Token).ConfigureAwait(false);
+                await newClient.SendAsync(ProtocolCodec.Serialize(ProtocolCodec.CreateHello(playerName, reconnectToken, sessionId)), lifetime.Token).ConfigureAwait(false);
                 Log.Message("[Frontiers] Handshake LAN envoyé à " + hostAddress + ":" + port + ".");
             }
             catch
@@ -136,8 +142,9 @@ namespace RimWorldFrontiers.Sessions
                 if (message.Connected) { registry.OnPeerConnected(message.PeerId); continue; }
                 if (message.Disconnected)
                 {
+                    SessionPlayer disconnectedPlayer = registry.GetPlayerForPeer(message.PeerId);
                     registry.OnPeerDisconnected(message.PeerId);
-                    RemovePeerPresence(message.PeerId);
+                    RemovePeerPresence(disconnectedPlayer);
                     continue;
                 }
                 try
@@ -149,8 +156,12 @@ namespace RimWorldFrontiers.Sessions
                         bool accepted = registry.TryAcceptHello(message.PeerId, packet, out response);
                         if (accepted)
                         {
-                            SessionPlayer acceptedPlayer = FindSessionPlayer(message.PeerId);
-                            if (acceptedPlayer != null) knownPlayers.Add(acceptedPlayer.PlayerId.ToString("N"));
+                            SessionPlayer acceptedPlayer = registry.GetPlayerForPeer(message.PeerId);
+                            if (acceptedPlayer != null)
+                            {
+                                knownPlayers.Add(acceptedPlayer.PlayerId.ToString("N"));
+                                SaveRetainedPlayers();
+                            }
                         }
                         SendHostMessage(message.PeerId, response);
                     }
@@ -293,13 +304,12 @@ namespace RimWorldFrontiers.Sessions
             colonies.Add(presence);
         }
 
-        private void RemovePeerPresence(int peerId)
+        private void RemovePeerPresence(SessionPlayer player)
         {
-            SessionPlayer player = FindSessionPlayer(peerId);
             if (player == null) return;
             string id = player.PlayerId.ToString("N");
             colonies.RemoveAll(delegate(ColonyPresence item) { return item.PlayerId == id; });
-            knownPlayers.Remove(id);
+            // Keep this identity so its owner can reconnect to the same session.
             PublishSnapshot();
         }
 
@@ -311,7 +321,21 @@ namespace RimWorldFrontiers.Sessions
             return null;
         }
 
-        private bool IsRegisteredPeer(int peerId) { return FindSessionPlayer(peerId) != null; }
+        private bool IsRegisteredPeer(int peerId) { return registry != null && registry.GetPlayerForPeer(peerId) != null; }
+
+        private void SaveRetainedPlayers()
+        {
+            if (registry == null) return;
+            savedPlayers.Clear();
+            IList<SessionPlayer> retained = registry.GetRetainedPlayers();
+            for (int i = 0; i < retained.Count; i++)
+                savedPlayers.Add(new SessionPlayerSaveData
+                {
+                    PlayerId = retained[i].PlayerId.ToString("N"),
+                    PlayerName = retained[i].Name,
+                    ReconnectToken = retained[i].ReconnectToken
+                });
+        }
 
         private void SendHostMessage(int peerId, ProtocolMessage packet)
         {
@@ -356,9 +380,14 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref port, "frontiersPort", 27855);
             Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
             Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
+            Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
-            if (Scribe.mode == LoadSaveMode.PostLoadInit && colonies == null)
-                colonies.Clear();
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                if (colonies == null) colonies.Clear();
+                if (savedPlayers == null) savedPlayers.Clear();
+                if (!isHost) knownPlayers.Clear();
+            }
             // Socket objects are intentionally never serialized. A loaded save must reconnect explicitly.
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
