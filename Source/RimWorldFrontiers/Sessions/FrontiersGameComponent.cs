@@ -1031,13 +1031,14 @@ namespace RimWorldFrontiers.Sessions
             if (string.IsNullOrEmpty(itemSpecification))
                 throw new ArgumentException("Indiquez les ressources à transférer sous la forme Steel:100;Silver:50.");
 
+            Map sourceMap = Find.CurrentMap ?? (Find.Maps.Count > 0 ? Find.Maps[0] : null);
             TradeOfferPayload offer = ReserveTradeItems(itemSpecification);
             string requestId = Guid.NewGuid().ToString("N");
             LocalTradeEscrow escrow = new LocalTradeEscrow
             {
                 RequestId = requestId,
                 TargetPlayerId = targetPlayerId,
-                SourceMapId = Find.CurrentMap == null ? -1 : Find.CurrentMap.uniqueID,
+                SourceMapId = sourceMap == null ? -1 : sourceMap.uniqueID,
                 Payload = SessionPayloadCodec.Serialize(offer)
             };
             localTradeEscrows.Add(escrow);
@@ -1061,8 +1062,8 @@ namespace RimWorldFrontiers.Sessions
 
         private TradeOfferPayload ReserveTradeItems(string specification)
         {
-            Map map = Find.CurrentMap;
-            if (map == null) throw new InvalidOperationException("Ouvrez la carte de votre colonie avant de préparer un transfert.");
+            Map map = Find.CurrentMap ?? (Find.Maps.Count > 0 ? Find.Maps[0] : null);
+            if (map == null) throw new InvalidOperationException("Aucune carte de colonie chargée pour préparer un transfert.");
             TradeOfferPayload offer = new TradeOfferPayload();
             string[] entries = specification.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
             if (entries.Length == 0 || entries.Length > 64)
