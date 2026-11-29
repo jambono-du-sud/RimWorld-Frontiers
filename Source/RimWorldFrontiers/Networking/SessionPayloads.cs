@@ -94,6 +94,15 @@ namespace RimWorldFrontiers.Networking
         }
     }
     [DataContract]
+    public sealed class CaravanTradeInvitePayload
+    {
+        [DataMember(Order = 1)] public string RequestId { get; set; }
+        [DataMember(Order = 2)] public string OwnerPlayerId { get; set; }
+        [DataMember(Order = 3)] public string TargetPlayerId { get; set; }
+        [DataMember(Order = 4)] public FrontiersCaravanPresence Manifest { get; set; }
+    }
+
+    [DataContract]
     public sealed class TradeItemStack : IExposable
     {
         [DataMember(Order = 1)] public string DefName { get; set; }
