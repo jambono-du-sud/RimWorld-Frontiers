@@ -26,6 +26,7 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 7)] public long LastSeenUtcTicks;
         [DataMember(Order = 8)] public string WorldFingerprint;
         [DataMember(Order = 9)] public int FreeColonists;
+        [DataMember(Order = 10)] public List<FrontiersCaravanPresence> Caravans;
 
         public void ExposeData()
         {
