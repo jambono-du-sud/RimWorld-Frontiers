@@ -22,7 +22,7 @@ This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a 
 - Defs/MainButtonDefs/FrontiersMainButton.xml and Defs/WorldObjectDefs/RemoteColony.xml: LAN tab and persistent remote marker definitions.
 
 ## World compatibility
-Each participant must currently load a world generated with the same seed and tile count. The host rejects colony-presence updates when those values differ. This checks an important compatibility condition but does not generate or distribute the planet itself; identical scenario, world-generation settings, DLCs and mod lists still need to be enforced.
+Each participant must currently load their own local copy of the same world. The host rejects colony-presence updates unless a SHA-256 fingerprint matches across the world seed, tile count, planet coverage, rainfall, temperature, population, landmark density, initial map size, pollution, world faction selection, scenario parts/settings, and active mod/DLC package IDs, versions and load order. This is a strict compatibility gate, not a world transfer mechanism: the host does not yet generate or distribute the planet itself.
 
 ## Remaining gameplay work
 1. Generate/load the host's exact world on clients, including scenario and mod/DLC compatibility checks.
