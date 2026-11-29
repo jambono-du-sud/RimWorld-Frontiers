@@ -1,4 +1,4 @@
-name: Build
+name: Build and validate
 
 on:
   push:
@@ -6,8 +6,11 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
-  build-rimworld-1-6:
+  validate-and-build:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -16,14 +19,24 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Test LAN transport with two clients
+      - name: Validate XML definitions and About metadata
+        shell: pwsh
+        run: |
+          [xml]$about = Get-Content About/About.xml -Raw
+          if (-not $about.ModMetaData.name) { throw "About.xml is missing ModMetaData.name" }
+          Get-ChildItem Defs -Recurse -Filter *.xml | ForEach-Object { [xml](Get-Content $_.FullName -Raw) | Out-Null }
+          Write-Host "Validated About.xml and all Defs XML files."
+      - name: Test LAN transport with two independent clients
         run: dotnet run --project Tests/NetworkingSmokeTest/NetworkingSmokeTest.csproj --configuration Release
-      - name: Restore
+      - name: Restore RimWorld mod
         run: dotnet restore Source/RimWorldFrontiers/RimWorldFrontiers.csproj
-      - name: Build
+      - name: Build RimWorld 1.6 mod
         run: dotnet build Source/RimWorldFrontiers/RimWorldFrontiers.csproj --configuration Release --no-restore
-
-      - name: Package mod
+      - name: Verify assembly output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path Assemblies/RimWorldFrontiers.dll)) { throw "Build did not produce Assemblies/RimWorldFrontiers.dll" }
+      - name: Package installable mod
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package/RimWorldFrontiers | Out-Null
@@ -31,7 +44,8 @@ jobs:
           Copy-Item Defs package/RimWorldFrontiers/Defs -Recurse
           Copy-Item Assemblies package/RimWorldFrontiers/Assemblies -Recurse
           Compress-Archive -Path package/RimWorldFrontiers -DestinationPath RimWorldFrontiers-1.6.zip -Force
-      - name: Upload build artifact
+          if (-not (Test-Path RimWorldFrontiers-1.6.zip)) { throw "Package archive was not created" }
+      - name: Upload installable build
         uses: actions/upload-artifact@v4
         with:
           name: RimWorldFrontiers-1.6
