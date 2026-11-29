@@ -46,6 +46,31 @@ namespace RimWorldFrontiers.Networking
     }
 
     [DataContract]
+    public sealed class TradeItemStack
+    {
+        [DataMember(Order = 1)] public string DefName { get; set; }
+        [DataMember(Order = 2)] public string StuffDefName { get; set; }
+        [DataMember(Order = 3)] public int Count { get; set; }
+        [DataMember(Order = 4)] public int Quality { get; set; }
+        [DataMember(Order = 5)] public int HitPoints { get; set; }
+    }
+
+    [DataContract]
+    public sealed class TradeOfferPayload
+    {
+        [DataMember(Order = 1)] public List<TradeItemStack> Items { get; set; }
+        public TradeOfferPayload() { Items = new List<TradeItemStack>(); }
+    }
+
+    [DataContract]
+    public sealed class TradeDeliveryAck
+    {
+        [DataMember(Order = 1)] public string RequestId { get; set; }
+        [DataMember(Order = 2)] public bool Success { get; set; }
+        [DataMember(Order = 3)] public string Reason { get; set; }
+    }
+
+    [DataContract]
     public sealed class ActionRequest
     {
         [DataMember(Order = 1)] public string RequestId { get; set; }
