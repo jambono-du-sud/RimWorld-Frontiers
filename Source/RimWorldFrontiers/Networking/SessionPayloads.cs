@@ -1,14 +1,14 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using Verse;
 
 namespace RimWorldFrontiers.Networking
 {
     [DataContract]
-    public sealed class ColonyPresence
+    public sealed class ColonyPresence : IExposable
     {
         [DataMember(Order = 1)] public string PlayerId { get; set; }
         [DataMember(Order = 2)] public string PlayerName { get; set; }
@@ -17,6 +17,17 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 5)] public int MapTileCount { get; set; }
         [DataMember(Order = 6)] public string WorldSeed { get; set; }
         [DataMember(Order = 7)] public long LastSeenUtcTicks { get; set; }
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref PlayerId, "playerId");
+            Scribe_Values.Look(ref PlayerName, "playerName");
+            Scribe_Values.Look(ref ColonyName, "colonyName");
+            Scribe_Values.Look(ref Tile, "tile", -1);
+            Scribe_Values.Look(ref MapTileCount, "mapTileCount");
+            Scribe_Values.Look(ref WorldSeed, "worldSeed");
+            Scribe_Values.Look(ref LastSeenUtcTicks, "lastSeenUtcTicks");
+        }
     }
 
     [DataContract]
@@ -28,10 +39,7 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 4)] public long Revision { get; set; }
         [DataMember(Order = 5)] public List<ColonyPresence> Colonies { get; set; }
 
-        public WorldSnapshot()
-        {
-            Colonies = new List<ColonyPresence>();
-        }
+        public WorldSnapshot() { Colonies = new List<ColonyPresence>(); }
     }
 
     [DataContract]
@@ -41,6 +49,8 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 2)] public string Kind { get; set; }
         [DataMember(Order = 3)] public string TargetPlayerId { get; set; }
         [DataMember(Order = 4)] public string Payload { get; set; }
+        [DataMember(Order = 5)] public bool IsResponse { get; set; }
+        [DataMember(Order = 6)] public bool Accept { get; set; }
     }
 
     [DataContract]
