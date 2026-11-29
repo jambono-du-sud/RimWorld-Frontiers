@@ -24,7 +24,7 @@ namespace RimWorldFrontiers.UI
             closeOnAccept = false;
         }
 
-        public override Vector2 InitialSize { get { return new Vector2(620f, 560f); } }
+        public override Vector2 InitialSize { get { return new Vector2(620f, 740f); } }
 
         public override void DoWindowContents(Rect inRect)
         {
