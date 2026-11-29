@@ -84,6 +84,24 @@ namespace RimWorldFrontiers.Sessions
             }
         }
 
+        public bool TryGetPendingRequest(string requestId, out ActionRequest request)
+        {
+            PendingAction action;
+            if (pending.TryGetValue(requestId, out action))
+            {
+                request = new ActionRequest
+                {
+                    RequestId = action.RequestId,
+                    TargetPlayerId = action.Target,
+                    Kind = action.Kind,
+                    Payload = action.Payload
+                };
+                return true;
+            }
+            request = null;
+            return false;
+        }
+
         public bool TryGetParticipants(string requestId, out string actorPlayerId, out string targetPlayerId)
         {
             PendingAction action;
