@@ -39,6 +39,7 @@ namespace RimWorldFrontiers.Sessions
             this.game = game;
         }
 
+        public string LocalPlayerId { get { return playerId; } }
         public bool IsHost { get { return isHost; } }
         public bool IsConnected { get { return connected; } }
         public bool IsConnecting { get { return connecting; } }
