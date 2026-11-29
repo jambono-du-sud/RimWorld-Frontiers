@@ -63,6 +63,13 @@ namespace RimWorldFrontiers.Networking
     }
 
     [DataContract]
+    public sealed class TradeDeliveryPacket
+    {
+        [DataMember(Order = 1)] public string RequestId { get; set; }
+        [DataMember(Order = 2)] public string Payload { get; set; }
+    }
+
+    [DataContract]
     public sealed class TradeDeliveryAck
     {
         [DataMember(Order = 1)] public string RequestId { get; set; }
