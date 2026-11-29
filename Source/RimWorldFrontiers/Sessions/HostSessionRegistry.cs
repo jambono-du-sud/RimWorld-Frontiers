@@ -15,14 +15,18 @@ namespace RimWorldFrontiers.Sessions
         public Guid HostPlayerId { get; private set; }
         public string HostPlayerName { get; private set; }
 
-        public HostSessionRegistry(string hostPlayerName)
+        public HostSessionRegistry(string hostPlayerName) : this(hostPlayerName, Guid.NewGuid(), Guid.NewGuid())
+        {
+        }
+
+        public HostSessionRegistry(string hostPlayerName, Guid sessionId, Guid hostPlayerId)
         {
             if (string.IsNullOrWhiteSpace(hostPlayerName)) throw new ArgumentException("Host player name is required.", nameof(hostPlayerName));
             HostPlayerName = hostPlayerName.Trim();
             if (HostPlayerName.Length > ProtocolCodec.MaxPlayerNameLength)
                 throw new ArgumentException("Host player name is too long.", nameof(hostPlayerName));
-            SessionId = Guid.NewGuid();
-            HostPlayerId = Guid.NewGuid();
+            SessionId = sessionId;
+            HostPlayerId = hostPlayerId;
         }
 
         public void RestorePlayer(string playerId, string name, string reconnectToken)
