@@ -802,11 +802,11 @@ namespace RimWorldFrontiers.Sessions
             Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == caravanLoadId; });
             if (caravan == null) throw new InvalidOperationException("Cette caravane n'existe plus sur votre carte du monde.");
             if (caravan.pather == null) throw new InvalidOperationException("La caravane ne possède pas de navigateur valide.");
-            caravan.pather.StartPath(target.Tile);
+            caravan.pather.StartPath(new PlanetTile(target.Tile), null, false, false);
             LocalCaravanRoute route = localCaravanRoutes.Find(delegate(LocalCaravanRoute item) { return item != null && item.CaravanLoadId == caravanLoadId; });
             if (route == null) { route = new LocalCaravanRoute { CaravanLoadId = caravanLoadId }; localCaravanRoutes.Add(route); }
             route.TargetPlayerId = targetPlayerId; route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName;
-            route.Arrived = caravan.Tile == target.Tile;
+            route.Arrived = caravan.Tile == new PlanetTile(target.Tile);
             Log.Message("[Frontiers] La caravane " + caravan.Label + " part vers " + target.ColonyName + ".");
             RefreshLocalColony();
             if (isHost) PublishSnapshot(); else SendClientPresence();
@@ -822,7 +822,7 @@ namespace RimWorldFrontiers.Sessions
                 if (caravan == null) { localCaravanRoutes.RemoveAt(i); continue; }
                 ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == route.TargetPlayerId; });
                 if (target != null) { route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName; }
-                bool arrived = target != null && caravan.Tile == target.Tile && (caravan.pather == null || !caravan.pather.Moving);
+                bool arrived = target != null && caravan.Tile == new PlanetTile(target.Tile) && (caravan.pather == null || !caravan.pather.Moving);
                 if (arrived && !route.Arrived) Log.Message("[Frontiers] La caravane " + caravan.Label + " est arrivée à " + route.TargetColonyName + ".");
                 route.Arrived = arrived;
             }
