@@ -28,7 +28,7 @@ namespace RimWorldFrontiers.Sessions
                 return Reject(request.RequestId, "A player cannot target their own colony.");
 
             string kind = request.Kind ?? string.Empty;
-            if (kind != "trade_offer" && kind != "raid_declare" && kind != "battle_report" && kind != "prisoner_transfer" && kind != "diplomacy")
+            if (kind != "trade_offer" && kind != "raid_declare" && kind != "prisoner_transfer" && kind != "diplomacy")
                 return Reject(request.RequestId, "Unsupported cross-colony action.");
 
             PendingAction action = new PendingAction
@@ -38,7 +38,7 @@ namespace RimWorldFrontiers.Sessions
                 Target = request.TargetPlayerId,
                 Kind = kind,
                 Payload = request.Payload ?? string.Empty,
-                State = kind == "battle_report" ? "resolved" : "pending"
+                State = "pending"
             };
             pending.Add(action.RequestId, action);
             ActionResult result = new ActionResult
@@ -49,7 +49,7 @@ namespace RimWorldFrontiers.Sessions
                 AuthoritySequence = ++sequence,
                 Reason = "Validated by host; game-world effects require the RimWorld integration layer."
             };
-            if (action.State == "resolved") completed.Add(action.RequestId, result);
+
             return result;
         }
 
@@ -81,8 +81,8 @@ namespace RimWorldFrontiers.Sessions
                 AuthoritySequence = ++sequence,
                 Reason = accept ? "Accepted by target; host must now apply and replicate the game effect." : "Rejected by target."
             };
-            if (!accept || action.Kind == "trade_offer") completed[requestId] = result;
-            if (!accept || action.Kind == "trade_offer") pending.Remove(requestId);
+            if (!accept || action.Kind != "raid_declare") completed[requestId] = result;
+            if (!accept || action.Kind != "raid_declare") pending.Remove(requestId);
             return result;
         }
 
