@@ -100,15 +100,14 @@ namespace RimWorldFrontiers.UI
                 if (colony.PlayerId == null || colony.PlayerId == session.LocalPlayerId) continue;
                 Widgets.Label(new Rect(12f, y, 250f, 24f),
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ", " + colony.FreeColonists + " colons)");
-                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
+                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Cadeau"))
                 {
-                    try { session.RequestTrade(colony.PlayerId, actionDetails); }
+                    try { session.RequestGift(colony.PlayerId, actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
-                if (Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
+                if (Widgets.ButtonText(new Rect(385f, y, 110f, 24f), "Commerce"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "raid_declare", actionDetails); }
-                    catch (Exception ex) { status = ex.Message; }
+                    status = "Le commerce négocié à deux côtés arrive dans la prochaine étape. Le bouton Cadeau permet déjà un transfert sécurisé.";
                 }
                 y += 26f;
                 if (Widgets.ButtonText(new Rect(270f, y, 110f, 22f), "Diplomatie"))
