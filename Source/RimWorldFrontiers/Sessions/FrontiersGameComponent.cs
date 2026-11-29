@@ -19,6 +19,7 @@ namespace RimWorldFrontiers.Sessions
         private readonly HostActionAuthority actions = new HostActionAuthority();
         private readonly List<ActionRequest> incomingActions = new List<ActionRequest>();
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
+        private List<RemotePlayerRecord> remotePlayers = new List<RemotePlayerRecord>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
         private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
@@ -408,38 +409,102 @@ namespace RimWorldFrontiers.Sessions
 
         private void SyncWorldMarkers()
         {
-            if (Find.World == null || Find.WorldObjects == null || string.IsNullOrEmpty(playerId)) return;
-            List<RemoteColonyMarker> existing = new List<RemoteColonyMarker>();
-            foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects)
-            {
-                RemoteColonyMarker marker = worldObject as RemoteColonyMarker;
-                if (marker != null) existing.Add(marker);
-            }
+            if (Find.World == null || Find.WorldObjects == null || Find.FactionManager == null || string.IsNullOrEmpty(playerId)) return;
 
             for (int i = 0; i < colonies.Count; i++)
             {
                 ColonyPresence presence = colonies[i];
-                if (presence == null || presence.PlayerId == playerId || presence.Tile < 0 || presence.Tile >= Find.WorldGrid.TilesCount) continue;
-                RemoteColonyMarker marker = existing.Find(delegate(RemoteColonyMarker item) { return item.PlayerId == presence.PlayerId; });
-                if (marker == null)
+                if (presence == null || string.IsNullOrEmpty(presence.PlayerId) ||
+                    presence.PlayerId == playerId || presence.Tile < 0 || presence.Tile >= Find.WorldGrid.TilesCount)
+                    continue;
+
+                RemotePlayerRecord record = remotePlayers.Find(delegate(RemotePlayerRecord item) { return item.PlayerId == presence.PlayerId; });
+                if (record == null)
                 {
-                    marker = new RemoteColonyMarker();
-                    marker.def = DefDatabase<WorldObjectDef>.GetNamed("Frontiers_RemoteColony");
-                    marker.Tile = presence.Tile;
-                    marker.PlayerId = presence.PlayerId;
-                    Find.WorldObjects.Add(marker);
+                    record = new RemotePlayerRecord { PlayerId = presence.PlayerId };
+                    remotePlayers.Add(record);
                 }
-                else
+
+                if (record.Faction == null || !Find.FactionManager.AllFactionsListForReading.Contains(record.Faction))
+                    CreateRemoteFaction(record, presence);
+
+                Settlement settlement = record.Settlement;
+                if (settlement == null || !settlement.Spawned)
                 {
-                    existing.Remove(marker);
-                    if (marker.Tile != presence.Tile) marker.Tile = presence.Tile;
+                    Settlement occupyingSettlement = Find.WorldObjects.SettlementAt(presence.Tile);
+                    if (occupyingSettlement != null && occupyingSettlement.Faction == record.Faction)
+                    {
+                        settlement = occupyingSettlement;
+                    }
+                    else if (occupyingSettlement != null)
+                    {
+                        Log.Warning("[Frontiers] Impossible de matérialiser " + presence.ColonyName +
+                            " : la tuile " + presence.Tile + " est déjà occupée par " + occupyingSettlement.Label + ".");
+                        continue;
+                    }
+                    else
+                    {
+                        WorldObjectDef settlementDef = Find.WorldGrid.Surface.Def.SettlementWorldObjectDef;
+                        WorldObject worldObject = WorldObjectMaker.MakeWorldObject(settlementDef);
+                        settlement = worldObject as Settlement;
+                        if (settlement == null)
+                        {
+                            Log.Error("[Frontiers] La définition de colonie native ne crée pas un Settlement.");
+                            continue;
+                        }
+                        settlement.SetFaction(record.Faction);
+                        settlement.Tile = presence.Tile;
+                        settlement.Name = string.IsNullOrEmpty(presence.ColonyName) ? "Colonie de " + presence.PlayerName : presence.ColonyName;
+                        Find.WorldObjects.Add(settlement);
+                    }
+                    record.Settlement = settlement;
                 }
-                marker.PlayerName = presence.PlayerName;
-                marker.ColonyName = presence.ColonyName;
+                else if (settlement.Tile != presence.Tile)
+                {
+                    Settlement occupyingSettlement = Find.WorldObjects.SettlementAt(presence.Tile);
+                    if (occupyingSettlement == null || occupyingSettlement == settlement)
+                        settlement.Tile = presence.Tile;
+                    else
+                        Log.Warning("[Frontiers] Déplacement de la colonie distante refusé : la nouvelle tuile est occupée.");
+                }
+
+                record.PlayerName = presence.PlayerName;
+                if (record.Settlement != null)
+                {
+                    record.Settlement.SetFaction(record.Faction);
+                    record.Settlement.Name = string.IsNullOrEmpty(presence.ColonyName) ? "Colonie de " + presence.PlayerName : presence.ColonyName;
+                }
             }
 
-            for (int i = 0; i < existing.Count; i++)
-                if (existing[i].Spawned) Find.WorldObjects.Remove(existing[i]);
+            // Remove only the world settlement when a peer disappears. Keep its faction identity
+            // in the save so the same player can reconnect without creating a duplicate faction.
+            for (int i = remotePlayers.Count - 1; i >= 0; i--)
+            {
+                RemotePlayerRecord record = remotePlayers[i];
+                bool stillPresent = colonies.Exists(delegate(ColonyPresence item)
+                {
+                    return item != null && item.PlayerId == record.PlayerId && item.PlayerId != playerId;
+                });
+                if (!stillPresent && record.Settlement != null)
+                {
+                    if (record.Settlement.Spawned) Find.WorldObjects.Remove(record.Settlement);
+                    record.Settlement = null;
+                }
+            }
+        }
+
+        private void CreateRemoteFaction(RemotePlayerRecord record, ColonyPresence presence)
+        {
+            FactionDef factionDef = DefDatabase<FactionDef>.GetNamed("Frontiers_PlayerFaction");
+            Faction faction = FactionGenerator.NewGeneratedFaction(
+                new FactionGeneratorParms(factionDef, default(IdeoGenerationParms), true));
+            // Generate hidden to prevent vanilla from creating a random extra settlement.
+            // It is made visible and given its leader before being registered in the world.
+            faction.hidden = false;
+            faction.Name = string.IsNullOrEmpty(presence.PlayerName) ? "Frontiers " + presence.PlayerId : presence.PlayerName;
+            faction.TryGenerateNewLeader();
+            Find.FactionManager.Add(faction);
+            record.Faction = faction;
         }
 
         private void UpsertColony(ColonyPresence presence)
@@ -566,9 +631,11 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref worldCompatible, "frontiersWorldCompatible", true);
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
+            Scribe_Collections.Look(ref remotePlayers, "frontiersRemotePlayers", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 if (colonies == null) colonies = new List<ColonyPresence>();
+                if (remotePlayers == null) remotePlayers = new List<RemotePlayerRecord>();
                 if (savedPlayers == null) savedPlayers = new List<SessionPlayerSaveData>();
                 knownPlayers.Clear();
                 incomingActions.Clear();
