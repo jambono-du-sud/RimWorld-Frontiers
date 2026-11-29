@@ -80,7 +80,7 @@ namespace RimWorldFrontiers.Networking
             if (requireKnownType && message.Type != "hello" && message.Type != "welcome" &&
                 message.Type != "reject" && message.Type != "ping" && message.Type != "pong" &&
                 message.Type != "colony_presence" && message.Type != "world_snapshot" &&
-                message.Type != "action_request" && message.Type != "action_result")
+                message.Type != "action_request" && message.Type != "action_result" && message.Type != "world_mismatch" && message.Type != "action_incoming")
                 throw new InvalidDataException("Unknown protocol message type.");
             if (message.PlayerName != null && message.PlayerName.Length > MaxPlayerNameLength)
                 throw new InvalidDataException("Player name is too long.");
