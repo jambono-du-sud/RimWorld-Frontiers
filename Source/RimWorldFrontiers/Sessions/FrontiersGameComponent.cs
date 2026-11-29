@@ -255,6 +255,11 @@ namespace RimWorldFrontiers.Sessions
                 waitingForReconnect = false;
                 Log.Warning("[Frontiers] Session en pause : " + disconnectedPlayerName + " est déconnecté. Délai : 5 minutes.");
             }
+            else if (!string.IsNullOrEmpty(player) && disconnectedPlayerName.IndexOf(player, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                disconnectedPlayerName += ", " + player;
+                Log.Warning("[Frontiers] Déconnexion supplémentaire pendant la pause : " + player + ".");
+            }
             if (Find.TickManager != null) Find.TickManager.Pause();
             if (broadcast) BroadcastPauseState();
         }
