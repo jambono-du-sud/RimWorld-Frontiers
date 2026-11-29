@@ -11,15 +11,18 @@ A client remains responsible for its local colony simulation. It must not be tru
 ## Implemented foundation
 - Bounded TCP framing and serialized per-peer writes.
 - Versioned JSON hello/welcome/reject protocol.
-- In-game Frontiers LAN tab for host and join.
+- In-game Frontiers LAN tab for host and join, including saved address/port and reset of stale session credentials.
 - Host-side peer/player registry, duplicate-name checks, stable player IDs and reconnect tokens.
 - GameComponent drains network queues on the game thread.
 - Periodic colony-presence DTOs and host-broadcast snapshots.
 - Save metadata for session ID, player ID, reconnect token, host address, port and known colonies/player identities.
+- Remote colony world-map markers are created as a dedicated saved WorldObjectDef; they do not create a local map.
 - Host-side proposal state machine and accept/reject flow for trade, raid, diplomacy and prisoner-transfer request kinds.
 
 ## World synchronization limitations
-The current snapshot exchanges player identity, colony name, tile, world seed and tile count. The host rejects colony updates whose seed or tile count differs. This is a compatibility gate, not full planet replication. Clients still need the same world-generation seed, scenario, DLCs, generation settings and compatible mod list. Remote colonies are currently listed in the Frontiers tab; they are not yet native remote settlement/faction objects on the world map.
+The current snapshot exchanges player identity, colony name, tile, world seed and tile count. The host rejects colony updates whose seed or tile count differs. Clients still need the same world-generation seed, scenario, DLCs, generation settings and compatible mod list. The host does not yet transmit or generate the planet grid itself.
+
+The world-map icons are remote-colony marker WorldObjects only. They are not native Settlement instances with their own Faction, Map, Pawn roster, storyteller or simulation. Clicking a marker does not enter the remote player's real colony.
 
 ## Cross-player gameplay limitations
 The action authority validates and records proposals only. It does not yet execute item transfer, faction diplomacy, map generation, pawn simulation, damage, deaths, prisoner transfer or loot reconciliation. The raid state machine intentionally requires one authority for each battle; two independent simulations of the same battle must never be treated as authoritative.
