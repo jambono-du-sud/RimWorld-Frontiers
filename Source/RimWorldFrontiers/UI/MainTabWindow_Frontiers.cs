@@ -134,7 +134,7 @@ namespace RimWorldFrontiers.UI
             List<ActionRequest> requests = new List<ActionRequest>(session.IncomingActions);
             foreach (ActionRequest request in requests)
             {
-                Widgets.Label(new Rect(12f, y, 250f, 24f), request.Kind + " • " + (request.RequestId ?? string.Empty).Substring(0, Math.Min(8, (request.RequestId ?? string.Empty).Length)));
+                Widgets.Label(new Rect(12f, y, 250f, 24f), (request.Kind == "gift_offer" ? "Cadeau reçu" : request.Kind) + " • " + (request.RequestId ?? string.Empty).Substring(0, Math.Min(8, (request.RequestId ?? string.Empty).Length)));
                 if (Widgets.ButtonText(new Rect(270f, y, 90f, 24f), "Accepter"))
                     session.RespondToAction(request.RequestId, true);
                 if (Widgets.ButtonText(new Rect(365f, y, 90f, 24f), "Refuser"))
