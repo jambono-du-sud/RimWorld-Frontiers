@@ -202,7 +202,17 @@ namespace RimWorldFrontiers.Sessions
                             }
                         }
                         SendHostMessage(message.PeerId, response);
-                        if (accepted) PublishSnapshot();
+                        if (accepted)
+                        {
+                            SessionPlayer acceptedPlayer = registry.GetPlayerForPeer(message.PeerId);
+                            if (acceptedPlayer != null)
+                            {
+                                IList<ActionRequest> pendingForPlayer = actions.GetPendingForTarget(acceptedPlayer.PlayerId.ToString("N"));
+                                for (int i = 0; i < pendingForPlayer.Count; i++)
+                                    SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = "Session", JsonData = SessionPayloadCodec.Serialize(pendingForPlayer[i]) });
+                            }
+                            PublishSnapshot();
+                        }
                     }
                     else if (packet.Type == "colony_presence" && IsRegisteredPeer(message.PeerId))
                     {
@@ -543,6 +553,7 @@ namespace RimWorldFrontiers.Sessions
         public override void ExposeData()
         {
             base.ExposeData();
+            actions.ExposeData();
             Scribe_Values.Look(ref sessionId, "frontiersSessionId");
             Scribe_Values.Look(ref playerId, "frontiersPlayerId");
             Scribe_Values.Look(ref reconnectToken, "frontiersReconnectToken");
@@ -560,10 +571,13 @@ namespace RimWorldFrontiers.Sessions
                 if (colonies == null) colonies = new List<ColonyPresence>();
                 if (savedPlayers == null) savedPlayers = new List<SessionPlayerSaveData>();
                 knownPlayers.Clear();
+                incomingActions.Clear();
                 if (isHost && !string.IsNullOrEmpty(playerId))
                 {
                     knownPlayers.Add(playerId);
                     for (int i = 0; i < savedPlayers.Count; i++) knownPlayers.Add(savedPlayers[i].PlayerId);
+                    IList<ActionRequest> pendingForHost = actions.GetPendingForTarget(playerId);
+                    for (int i = 0; i < pendingForHost.Count; i++) incomingActions.Add(pendingForHost[i]);
                 }
             }
             // Socket objects are intentionally never serialized. A loaded save must reconnect explicitly.
