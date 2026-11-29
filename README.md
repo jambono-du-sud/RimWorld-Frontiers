@@ -2,9 +2,12 @@
 
 **LAN multiplayer with independent colonies on one shared RimWorld world.** Each player owns and manages a separate colony. This is not shared-colony co-op.
 
-## Current status
+## Target and current status
 
-Early technical foundation. The repository now contains a TCP LAN transport layer and architecture notes. **There is not yet a playable mod, game UI, shared-world synchronization, or working raid/trade/capture integration.** Do not install this as a functional multiplayer release.
+- Target game version: **RimWorld 1.6**.
+- Build target: **.NET Framework 4.7.2** with RimWorld 1.6 reference assemblies.
+- The repository now has a RimWorld mod entry point, TCP transport hardening, a versioned JSON protocol envelope and a host-side player handshake registry.
+- **This is still an early development scaffold, not a playable multiplayer release.** There is no host/join menu, no client handshake UI, no shared-world synchronization, and no working raid/trade/capture integration yet. The code has not been compiled or tested in RimWorld in this development environment.
 
 ## Intended gameplay
 
@@ -14,12 +17,16 @@ Early technical foundation. The repository now contains a TCP LAN transport laye
 - Trade, diplomacy, visits, raids, battles, prisoner capture and territory changes must be validated and reconciled across clients.
 - No Internet backend, account service, matchmaking server or relay is planned.
 
-## Technical foundation
+## Current technical foundation
 
 - `Source/RimWorldFrontiers/Networking/PacketFraming.cs`: bounded length-prefixed UTF-8 frames.
-- `Source/RimWorldFrontiers/Networking/HostServer.cs`: host-side TCP listener and incoming message queue.
-- `Source/RimWorldFrontiers/Networking/LanClient.cs`: client-side TCP connection and incoming message queue.
-- `Docs/LAN-ARCHITECTURE.md`: authority model, simulation constraints and milestones.
+- `Source/RimWorldFrontiers/Networking/HostServer.cs`: host-side TCP listener, incoming event queue and serialized per-peer writes.
+- `Source/RimWorldFrontiers/Networking/LanClient.cs`: client-side TCP connection and serialized writes.
+- `Source/RimWorldFrontiers/Networking/ProtocolMessage.cs`: protocol v1 JSON envelope and hello-message factory.
+- `Source/RimWorldFrontiers/Sessions/HostSessionRegistry.cs`: host-assigned session/player IDs and initial hello validation.
+- `Source/RimWorldFrontiers/RimWorldFrontiersMod.cs`: minimal RimWorld mod entry point.
+- `Docs/LAN-ARCHITECTURE.md`: authority model, simulation constraints and roadmap.
+- `Docs/PROTOCOL-V1.md`: protocol envelope and handshake contract.
 
 Network tasks must never access Unity or RimWorld objects. The game thread will drain queued messages, validate them, and apply state changes. The host is authoritative for shared-world state and all cross-colony actions.
 
@@ -29,13 +36,14 @@ RimWorld's normal raid, caravan, faction, pawn, prisoner and map systems assume 
 
 ## Build
 
-The networking foundation targets .NET Framework 4.7.2 and is isolated from RimWorld assemblies for now. Game integration will be pinned to the exact RimWorld version and local Managed assembly paths before a playable mod entry point is added. Do not commit proprietary RimWorld assemblies.
+The SDK-style project targets `net472` and references `Krafs.Rimworld.Ref` 1.6 reference assemblies. Build output is directed to the mod's `Assemblies` folder. Reference assemblies are compile-time inputs only; do not commit or distribute proprietary RimWorld game assemblies.
 
 ## Next milestones
 
-1. Protocol envelope, version negotiation, player handshake and stable player/colony IDs.
-2. Host-authoritative session registry and save/load.
-3. Shared planet representation using native RimWorld world objects.
-4. Trade and diplomacy with atomic host validation.
-5. Native visits, raids and single-authority cross-player combat.
-6. Capture/prisoner transfer, reconnect/recovery and LAN integration tests.
+1. Add main-menu host/join UI and client-side handshake orchestration.
+2. Add game-thread session ticking, duplicate-name policy and robust disconnect handling.
+3. Add persistent host-authoritative player/colony registry and save/load.
+4. Represent each player's colony on the shared planet using native RimWorld world objects.
+5. Implement host-validated trade and diplomacy state transitions.
+6. Implement visits, raids and single-authority cross-player combat.
+7. Implement capture/prisoner transfer, reconnect/recovery and LAN integration tests.
