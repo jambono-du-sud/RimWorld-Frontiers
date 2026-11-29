@@ -25,6 +25,7 @@ namespace RimWorldFrontiers.Sessions
             StringBuilder canonical = new StringBuilder();
             Append(canonical, "protocol", ProtocolVersion());
             Append(canonical, "seed", info.seedString);
+            Append(canonical, "persistentRandomValue", info.persistentRandomValue);
             Append(canonical, "tileCount", Find.WorldGrid.TilesCount);
             Append(canonical, "planetCoverage", info.planetCoverage);
             Append(canonical, "rainfall", info.overallRainfall);
@@ -102,9 +103,10 @@ namespace RimWorldFrontiers.Sessions
             }
 
             if (depth >= 2) return type.FullName;
-            if (!type.IsValueType) return type.FullName;
 
-            FieldInfo[] fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            BindingFlags flags = BindingFlags.Instance | BindingFlags.Public;
+            if (type.IsValueType) flags |= BindingFlags.NonPublic;
+            FieldInfo[] fields = type.GetFields(flags);
             Array.Sort(fields, delegate(FieldInfo left, FieldInfo right) { return string.CompareOrdinal(left.Name, right.Name); });
             StringBuilder result = new StringBuilder(type.FullName).Append('{');
             for (int i = 0; i < fields.Length; i++)
