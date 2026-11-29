@@ -613,6 +613,7 @@ namespace RimWorldFrontiers.Sessions
             {
                 RequestId = requestId,
                 TargetPlayerId = targetPlayerId,
+                SourceMapId = Find.CurrentMap == null ? -1 : Find.CurrentMap.uniqueID,
                 Payload = SessionPayloadCodec.Serialize(offer)
             };
             localTradeEscrows.Add(escrow);
@@ -681,7 +682,7 @@ namespace RimWorldFrontiers.Sessions
             }
             catch
             {
-                PlaceTradeItems(offer, out _);
+                PlaceTradeItems(offer, out _, map.uniqueID);
                 throw;
             }
             return offer;
@@ -746,10 +747,14 @@ namespace RimWorldFrontiers.Sessions
             }
         }
 
-        private bool PlaceTradeItems(TradeOfferPayload offer, out string reason)
+        private bool PlaceTradeItems(TradeOfferPayload offer, out string reason, int preferredMapId = -1)
         {
             reason = null;
-            Map map = Find.CurrentMap;
+            Map map = null;
+            if (preferredMapId >= 0)
+                for (int i = 0; i < Find.Maps.Count; i++)
+                    if (Find.Maps[i].uniqueID == preferredMapId) { map = Find.Maps[i]; break; }
+            if (map == null) map = Find.CurrentMap;
             if (map == null && Find.Maps.Count > 0) map = Find.Maps[0];
             if (map == null)
             {
@@ -960,7 +965,7 @@ namespace RimWorldFrontiers.Sessions
             {
                 TradeOfferPayload offer = SessionPayloadCodec.Deserialize<TradeOfferPayload>(escrow.Payload);
                 string reason;
-                if (PlaceTradeItems(offer, out reason))
+                if (PlaceTradeItems(offer, out reason, escrow.SourceMapId))
                     localTradeEscrows.Remove(escrow);
                 else
                     Log.Error("[Frontiers] Escrow " + requestId + " conservé : " + reason);
