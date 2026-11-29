@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using RimWorld.Planet;
 using RimWorldFrontiers.Networking;
 using Verse;
 
@@ -124,6 +125,12 @@ namespace RimWorldFrontiers.Sessions
             Log.Message("[Frontiers] Déconnecté de la session LAN.");
         }
 
+        public override void FinalizeInit()
+        {
+            base.FinalizeInit();
+            SyncWorldMarkers();
+        }
+
         public override void GameComponentTick()
         {
             base.GameComponentTick();
@@ -193,6 +200,7 @@ namespace RimWorldFrontiers.Sessions
                                 continue;
                             }
                             UpsertColony(presence);
+                            SyncWorldMarkers();
                             PublishSnapshot();
                         }
                     }
@@ -355,10 +363,50 @@ namespace RimWorldFrontiers.Sessions
         private void ApplySnapshot(WorldSnapshot snapshot)
         {
             if (snapshot == null || snapshot.SessionId != sessionId) return;
-            if (!string.IsNullOrEmpty(snapshot.WorldSeed) && !string.IsNullOrEmpty(worldSeed) && snapshot.WorldSeed != worldSeed)
-                Log.Warning("[Frontiers] La graine du monde local diffère de celle de l'hôte. La synchronisation des tuiles n'est pas sûre.");
+            if (snapshot.WorldSeed != worldSeed || snapshot.TileCount != worldTileCount)
+            {
+                Log.Warning("[Frontiers] Le monde local ne correspond pas à l'hôte. Les marqueurs distants ne seront pas appliqués.");
+                return;
+            }
             colonies.Clear();
             if (snapshot.Colonies != null) colonies.AddRange(snapshot.Colonies);
+            SyncWorldMarkers();
+        }
+
+        private void SyncWorldMarkers()
+        {
+            if (Find.World == null || Find.WorldObjects == null || string.IsNullOrEmpty(playerId)) return;
+            List<RemoteColonyMarker> existing = new List<RemoteColonyMarker>();
+            foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects)
+            {
+                RemoteColonyMarker marker = worldObject as RemoteColonyMarker;
+                if (marker != null) existing.Add(marker);
+            }
+
+            for (int i = 0; i < colonies.Count; i++)
+            {
+                ColonyPresence presence = colonies[i];
+                if (presence == null || presence.PlayerId == playerId || presence.Tile < 0 || presence.Tile >= Find.WorldGrid.TilesCount) continue;
+                RemoteColonyMarker marker = existing.Find(delegate(RemoteColonyMarker item) { return item.PlayerId == presence.PlayerId; });
+                if (marker == null)
+                {
+                    marker = new RemoteColonyMarker();
+                    marker.def = WorldObjectDefOf.Settlement;
+                    marker.Tile = presence.Tile;
+                    marker.PlayerId = presence.PlayerId;
+                    Find.WorldObjects.Add(marker);
+                }
+                else
+                {
+                    existing.Remove(marker);
+                    if (marker.Tile != presence.Tile) marker.Tile = presence.Tile;
+                }
+                marker.PlayerName = presence.PlayerName;
+                marker.ColonyName = presence.ColonyName;
+            }
+
+            for (int i = 0; i < existing.Count; i++)
+                if (existing[i].Spawned) Find.WorldObjects.Remove(existing[i]);
         }
 
         private void UpsertColony(ColonyPresence presence)
@@ -374,6 +422,7 @@ namespace RimWorldFrontiers.Sessions
             if (player == null) return;
             string id = player.PlayerId.ToString("N");
             colonies.RemoveAll(delegate(ColonyPresence item) { return item.PlayerId == id; });
+            SyncWorldMarkers();
             // Keep this identity so its owner can reconnect to the same session.
             PublishSnapshot();
         }
