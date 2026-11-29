@@ -1042,10 +1042,16 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
             Scribe_Collections.Look(ref remotePlayers, "frontiersRemotePlayers", LookMode.Deep);
+            Scribe_Collections.Look(ref localTradeEscrows, "frontiersLocalTradeEscrows", LookMode.Deep);
+            Scribe_Collections.Look(ref tradeTransfers, "frontiersTradeTransfers", LookMode.Deep);
+            Scribe_Collections.Look(ref completedInboundTradeIds, "frontiersCompletedInboundTrades", LookMode.Value);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 if (colonies == null) colonies = new List<ColonyPresence>();
                 if (remotePlayers == null) remotePlayers = new List<RemotePlayerRecord>();
+                if (localTradeEscrows == null) localTradeEscrows = new List<LocalTradeEscrow>();
+                if (tradeTransfers == null) tradeTransfers = new List<TradeTransferRecord>();
+                if (completedInboundTradeIds == null) completedInboundTradeIds = new List<string>();
                 if (savedPlayers == null) savedPlayers = new List<SessionPlayerSaveData>();
                 knownPlayers.Clear();
                 incomingActions.Clear();
