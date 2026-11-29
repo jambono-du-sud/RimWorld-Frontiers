@@ -45,7 +45,7 @@ namespace RimWorldFrontiers.UI
             Widgets.Label(new Rect(0f, y, inRect.width, 28f), "Port :");
             portText = Widgets.TextField(new Rect(110f, y, 100f, 28f), portText);
             y += 42f;
-            Widgets.Label(new Rect(0f, y, 110f, 28f), "Détails action");
+            Widgets.Label(new Rect(0f, y, 110f, 28f), "Offre / détails");
             actionDetails = Widgets.TextField(new Rect(110f, y, 390f, 28f), actionDetails);
             y += 34f;
             if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Héberger cette partie"))
@@ -102,7 +102,7 @@ namespace RimWorldFrontiers.UI
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
                 if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "trade_offer", actionDetails); }
+                    try { session.RequestTrade(colony.PlayerId, actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 if (Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
