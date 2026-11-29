@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using RimWorld.Planet;
 using RimWorld;
 using RimWorldFrontiers.Networking;
+using RimWorldFrontiers.UI;
 using Verse;
 
 namespace RimWorldFrontiers.Sessions
@@ -42,6 +43,20 @@ namespace RimWorldFrontiers.Sessions
         private bool worldCompatible = true;
         private long snapshotRevision;
         private int lastPresenceTick = -600;
+        private bool sessionPaused, pauseDialogOpen, waitingForReconnect, endSessionPending;
+        private string disconnectedPlayerName = string.Empty;
+        private long pauseDeadlineUtcTicks, endSessionDeadlineUtcTicks;
+        public bool IsSessionPaused { get { return sessionPaused; } }
+        public bool IsWaitingForReconnect { get { return waitingForReconnect; } }
+        public string DisconnectedPlayerName { get { return disconnectedPlayerName; } }
+        public int PauseRemainingSeconds
+        {
+            get {
+                if (!sessionPaused) return 0;
+                long remaining = pauseDeadlineUtcTicks - DateTime.UtcNow.Ticks;
+                return remaining <= 0 ? 0 : (int)Math.Ceiling(TimeSpan.FromTicks(remaining).TotalSeconds);
+            }
+        }
 
         public FrontiersGameComponent(Game game) : base()
         {
@@ -94,6 +109,7 @@ namespace RimWorldFrontiers.Sessions
             connected = true;
             worldCompatible = true;
             RefreshLocalColony();
+            if (savedPlayers.Count > 0) BeginSessionPause("Reconnexion des joueurs", false);
             Log.Message("[Frontiers] Hôte LAN démarré sur le port " + port + ".");
         }
 
@@ -148,6 +164,7 @@ namespace RimWorldFrontiers.Sessions
             isHost = false;
             registry = null;
             knownPlayers.Clear();
+            sessionPaused = false; pauseDialogOpen = false; waitingForReconnect = false; endSessionPending = false;
             Log.Message("[Frontiers] Déconnecté de la session LAN.");
         }
 
@@ -155,6 +172,25 @@ namespace RimWorldFrontiers.Sessions
         {
             base.FinalizeInit();
             SyncWorldMarkers();
+        }
+
+        public override void GameComponentUpdate()
+        {
+            base.GameComponentUpdate();
+            if (sessionPaused)
+            {
+                if (!pauseDialogOpen && Current.Game == game)
+                {
+                    Find.WindowStack.Add(new Dialog_FrontiersSessionPaused(this));
+                    pauseDialogOpen = true;
+                }
+                PumpPauseTimer();
+            }
+            if (endSessionPending && DateTime.UtcNow.Ticks >= endSessionDeadlineUtcTicks)
+            {
+                endSessionPending = false;
+                Disconnect();
+            }
         }
 
         public override void GameComponentTick()
@@ -168,16 +204,123 @@ namespace RimWorldFrontiers.Sessions
                 {
                     connected = false;
                     connecting = false;
+                    BeginLocalPause("Hôte");
                     Log.Warning("[Frontiers] La connexion à l'hôte LAN a été interrompue.");
                 }
             }
-            if (connected && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
+            if (connected && !sessionPaused && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
             {
                 lastPresenceTick = Find.TickManager.TicksGame;
                 RefreshLocalColony();
                 if (isHost) PublishSnapshot();
                 else SendClientPresence();
             }
+        }
+
+
+        private void BeginSessionPause(string player, bool broadcast)
+        {
+            if (!sessionPaused)
+            {
+                sessionPaused = true;
+                disconnectedPlayerName = string.IsNullOrEmpty(player) ? "Un joueur" : player;
+                pauseDeadlineUtcTicks = DateTime.UtcNow.AddMinutes(5).Ticks;
+                waitingForReconnect = false;
+                Log.Warning("[Frontiers] Session en pause : " + disconnectedPlayerName + " est déconnecté. Délai : 5 minutes.");
+            }
+            if (Find.TickManager != null) Find.TickManager.Pause();
+            if (broadcast) BroadcastPauseState();
+        }
+
+        private void BeginLocalPause(string player)
+        {
+            if (sessionPaused) return;
+            BeginSessionPause(player, false);
+        }
+
+        private void ApplyRemotePause(SessionPausePayload pause)
+        {
+            if (pause == null) return;
+            sessionPaused = true;
+            disconnectedPlayerName = string.IsNullOrEmpty(pause.PlayerName) ? "Un joueur" : pause.PlayerName;
+            pauseDeadlineUtcTicks = DateTime.UtcNow.AddSeconds(Math.Max(0, Math.Min(300, pause.RemainingSeconds))).Ticks;
+            waitingForReconnect = false;
+            if (Find.TickManager != null) Find.TickManager.Pause();
+        }
+
+        private void BroadcastPauseState()
+        {
+            if (!isHost || host == null || registry == null) return;
+            SessionPausePayload state = new SessionPausePayload { PlayerName = disconnectedPlayerName, RemainingSeconds = PauseRemainingSeconds };
+            ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_paused", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(state) };
+            foreach (SessionPlayer player in registry.GetConnectedPlayers())
+            {
+                int peerId;
+                if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+            }
+        }
+
+        private void SendPauseStateTo(int peerId)
+        {
+            if (!sessionPaused) return;
+            SessionPausePayload state = new SessionPausePayload { PlayerName = disconnectedPlayerName, RemainingSeconds = PauseRemainingSeconds };
+            SendHostMessage(peerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_paused", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(state) });
+        }
+
+        private void ResumeSession()
+        {
+            if (!sessionPaused) return;
+            ClearSessionPause();
+            if (isHost && host != null)
+            {
+                ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_resumed", MessageId = Guid.NewGuid().ToString("N") };
+                foreach (SessionPlayer player in registry.GetConnectedPlayers())
+                {
+                    int peerId;
+                    if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+                }
+                PublishSnapshot();
+            }
+            Log.Message("[Frontiers] Tous les joueurs sont reconnectés. La session reprend.");
+        }
+
+        private void ClearSessionPause()
+        {
+            sessionPaused = false; pauseDeadlineUtcTicks = 0; waitingForReconnect = false;
+            disconnectedPlayerName = string.Empty; pauseDialogOpen = false;
+            if (Find.TickManager != null) Find.TickManager.ResetTimeSpeed();
+        }
+
+        public void SetWaitingForReconnect() { waitingForReconnect = true; }
+
+        public void LeaveDuringPause()
+        {
+            SaveReconnectGame();
+            Disconnect();
+        }
+
+        private void PumpPauseTimer()
+        {
+            if (!sessionPaused || PauseRemainingSeconds > 0 || endSessionPending) return;
+            SaveReconnectGame();
+            if (isHost && host != null)
+            {
+                ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_ending", MessageId = Guid.NewGuid().ToString("N") };
+                foreach (SessionPlayer player in registry.GetConnectedPlayers())
+                {
+                    int peerId;
+                    if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+                }
+                endSessionPending = true;
+                endSessionDeadlineUtcTicks = DateTime.UtcNow.AddMilliseconds(500).Ticks;
+            }
+            else Disconnect();
+        }
+
+        private void SaveReconnectGame()
+        {
+            try { if (Current.Game != null) GameDataSaveLoader.SaveGame("Frontiers-Reconnect"); }
+            catch (Exception ex) { Log.Warning("[Frontiers] Sauvegarde automatique impossible : " + ex.Message); }
         }
 
         private void DrainHostMessages()
@@ -190,7 +333,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     SessionPlayer disconnectedPlayer = registry.GetPlayerForPeer(message.PeerId);
                     registry.OnPeerDisconnected(message.PeerId);
-                    RemovePeerPresence(disconnectedPlayer);
+                    if (disconnectedPlayer != null) BeginSessionPause(disconnectedPlayer.Name, true);
                     continue;
                 }
                 try
@@ -220,6 +363,8 @@ namespace RimWorldFrontiers.Sessions
                                     SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = "Session", JsonData = SessionPayloadCodec.Serialize(pendingForPlayer[i]) });
                                 RedeliverTradeTransfersTo(acceptedPlayer.PlayerId.ToString("N"));
                             }
+                            if (sessionPaused && registry.AreAllPlayersConnected()) ResumeSession();
+                            else if (sessionPaused) SendPauseStateTo(message.PeerId);
                             PublishSnapshot();
                         }
                     }
@@ -342,6 +487,19 @@ namespace RimWorldFrontiers.Sessions
                         connecting = false;
                         connected = false;
                         Log.Warning("[Frontiers] Connexion refusée : " + packet.Error);
+                    }
+                    else if (packet.Type == "session_paused")
+                    {
+                        ApplyRemotePause(SessionPayloadCodec.Deserialize<SessionPausePayload>(packet.JsonData));
+                    }
+                    else if (packet.Type == "session_resumed")
+                    {
+                        ClearSessionPause();
+                    }
+                    else if (packet.Type == "session_ending")
+                    {
+                        SaveReconnectGame();
+                        Disconnect();
                     }
                     else if (packet.Type == "world_mismatch")
                     {
@@ -1093,6 +1251,9 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref port, "frontiersPort", 27855);
             Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
             Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
+            Scribe_Values.Look(ref sessionPaused, "frontiersSessionPaused", false);
+            Scribe_Values.Look(ref disconnectedPlayerName, "frontiersDisconnectedPlayerName");
+            Scribe_Values.Look(ref pauseDeadlineUtcTicks, "frontiersPauseDeadlineUtcTicks", 0L);
             Scribe_Values.Look(ref worldCompatible, "frontiersWorldCompatible", true);
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
@@ -1123,6 +1284,9 @@ namespace RimWorldFrontiers.Sessions
             {
                 connected = false;
                 connecting = false;
+                pauseDialogOpen = false;
+                waitingForReconnect = false;
+                endSessionPending = false;
             }
         }
 
