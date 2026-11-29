@@ -8,24 +8,25 @@
 - Direct TCP over LAN; no Internet backend, account service, matchmaking server or relay.
 
 ## Current development status
-This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots, saved player identities and reconnect tokens, and a host-authoritative request state machine for trade/raid/diplomacy/prisoner-transfer proposals.
+This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots, saved player identities and reconnect tokens, native world-map marker objects for remote colonies, and a host-authoritative request state machine for trade/raid/diplomacy/prisoner-transfer proposals.
 
-**It is not yet a complete playable multiplayer mod.** Remote colonies are currently synchronized as session data and listed in the Frontiers tab; they are not yet instantiated as independently simulated native settlements on the world map. Trade acceptance does not yet move items, raid acceptance does not yet start a synchronized battle, battle results do not yet reconcile pawns/loot, and prisoner transfer does not yet move a Pawn between saves. This branch still requires a successful CI build and in-game LAN testing.
+**It is not yet a complete playable multiplayer mod.** Remote colonies are represented by saved, selectable world-map markers and session records; they are not yet native settlements with their own factions, maps or pawns. Trade acceptance does not yet move items, raid acceptance does not yet start a synchronized battle, battle results do not yet reconcile pawns/loot, and prisoner transfer does not yet move a Pawn between saves. This branch still requires a successful CI build and in-game LAN testing.
 
 ## Added in this branch
-- Source/RimWorldFrontiers/UI/MainTabWindow_Frontiers.cs: in-game LAN panel to host or join, inspect remote colony presence, and respond to proposals.
-- Source/RimWorldFrontiers/Sessions/FrontiersGameComponent.cs: game-thread session lifecycle, queue processing, periodic presence publication, save/load metadata and reconnect flow.
+- Source/RimWorldFrontiers/UI/MainTabWindow_Frontiers.cs: in-game LAN panel to host or join, inspect remote colony presence, submit trade/raid/diplomacy/prisoner-transfer proposals, and respond to incoming requests.
+- Source/RimWorldFrontiers/Sessions/FrontiersGameComponent.cs: game-thread session lifecycle, queue processing, periodic presence publication, save/load metadata, reconnect flow and world-marker reconciliation.
+- Source/RimWorldFrontiers/Sessions/RemoteColonyMarker.cs: persistent world-map object used to display a remote colony without generating a fake local map.
 - Source/RimWorldFrontiers/Sessions/HostSessionRegistry.cs: stable player IDs, duplicate-name checks, retained reconnect tokens and session restoration.
 - Source/RimWorldFrontiers/Sessions/HostActionAuthority.cs: host-side validation and state transitions for trade, raid, diplomacy and prisoner-transfer requests. This is a request/approval layer, not game-effect implementation.
 - Source/RimWorldFrontiers/Networking/SessionPayloads.cs: serializable colony presence, world snapshots and action DTOs.
-- Defs/MainButtonDefs/FrontiersMainButton.xml: in-game Frontiers tab registration.
+- Defs/MainButtonDefs/FrontiersMainButton.xml and Defs/WorldObjectDefs/RemoteColony.xml: LAN tab and persistent remote marker definitions.
 
 ## World compatibility
 Each participant must currently load a world generated with the same seed and tile count. The host rejects colony-presence updates when those values differ. This checks an important compatibility condition but does not generate or distribute the planet itself; identical scenario, world-generation settings, DLCs and mod lists still need to be enforced.
 
 ## Remaining gameplay work
 1. Generate/load the host's exact world on clients, including scenario and mod/DLC compatibility checks.
-2. Materialize remote colonies as distinct world objects/factions without treating them as the local player's settlements.
+2. Materialize remote colonies as distinct settlements/factions with host-owned map/pawn state.
 3. Add a transactional item/resource transfer layer for trade.
 4. Instantiate synchronized raid maps and define a single authority for pawn orders, ticks, damage, death and loot.
 5. Reconcile prisoner ownership, pawn serialization and capture/release between player saves.
