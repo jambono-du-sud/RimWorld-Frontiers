@@ -6,12 +6,14 @@ namespace RimWorldFrontiers.Sessions
     {
         public string RequestId;
         public string TargetPlayerId;
+        public int SourceMapId = -1;
         public string Payload;
 
         public void ExposeData()
         {
             Scribe_Values.Look(ref RequestId, "requestId");
             Scribe_Values.Look(ref TargetPlayerId, "targetPlayerId");
+            Scribe_Values.Look(ref SourceMapId, "sourceMapId", -1);
             Scribe_Values.Look(ref Payload, "payload");
         }
     }
