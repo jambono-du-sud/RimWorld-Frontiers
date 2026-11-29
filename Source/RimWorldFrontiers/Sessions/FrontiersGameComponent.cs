@@ -65,8 +65,8 @@ namespace RimWorldFrontiers.Sessions
             playerName = NormalizeName(playerName);
             worldSeed = Find.World == null || Find.World.info == null ? string.Empty : Find.World.info.seedString;
             worldTileCount = Find.WorldGrid == null ? 0 : Find.WorldGrid.TilesCount;
-            Guid savedSession;
-            Guid savedHostPlayer;
+            Guid savedSession = Guid.Empty;
+            Guid savedHostPlayer = Guid.Empty;
             bool hasSavedSession = Guid.TryParse(sessionId, out savedSession) && Guid.TryParse(playerId, out savedHostPlayer);
             registry = hasSavedSession ? new HostSessionRegistry(playerName, savedSession, savedHostPlayer) : new HostSessionRegistry(playerName);
             for (int i = 0; i < savedPlayers.Count; i++)
