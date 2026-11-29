@@ -832,10 +832,10 @@ namespace RimWorldFrontiers.Sessions
         private List<TradeItemStack> BuildCaravanCargo(Caravan caravan)
         {
             List<TradeItemStack> cargo = new List<TradeItemStack>();
-            if (caravan == null || caravan.GoodsListForReading == null) return cargo;
-            for (int i = 0; i < caravan.GoodsListForReading.Count && cargo.Count < 64; i++)
+            if (caravan == null) return cargo;
+            foreach (Thing thing in CaravanInventoryUtility.AllInventoryItems(caravan))
             {
-                Thing thing = caravan.GoodsListForReading[i];
+                if (cargo.Count >= 64) break;
                 if (thing == null || thing.def == null || thing.def.category != ThingCategory.Item || !HasOnlySerializableComps(thing)) continue;
                 cargo.Add(CaptureTradeItem(thing));
             }
