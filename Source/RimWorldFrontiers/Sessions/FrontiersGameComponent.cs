@@ -1191,7 +1191,7 @@ namespace RimWorldFrontiers.Sessions
 
         public void RequestAction(string targetPlayerId, string kind, string payload)
         {
-            if (kind == "trade_offer")
+            if (kind == "trade_offer" || kind == "gift_offer")
                 throw new InvalidOperationException("Utilisez le transfert de ressources Frontiers pour réserver et sécuriser les objets.");
             SubmitActionRequest(new ActionRequest
             {
