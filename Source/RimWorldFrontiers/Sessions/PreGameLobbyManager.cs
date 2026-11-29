@@ -90,10 +90,12 @@ namespace RimWorldFrontiers.Sessions
         public bool IsLocked { get { Pump(); return locked; } }
         public bool HasLockedManifest { get { return PlayerPrefs.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(PlayerPrefs.GetString(SessionKey, "")); } }
         public IList<LobbyMember> Members { get { Pump(); return members.AsReadOnly(); } }
-        public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count==0) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected) return false; return true; } }
+        public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count<2) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected) return false; return true; } }
+        public int ConnectedPlayerCount { get { Pump(); int count=0; for(int i=0;i<members.Count;i++) if(members[i].Connected) count++; return count; } }
+        public bool HasMinimumPlayers { get { Pump(); return members.Count>=2; } }
         public string Status
         {
-            get { Pump(); if(!string.IsNullOrEmpty(error)) return error; if(connecting) return "Connexion en cours"; if(!connected) return "Aucune session"; if(!locked) return "Lobby ouvert"; return CanLoadWorld ? "Tous les joueurs d'origine sont connectés" : "En attente des joueurs d'origine"; }
+            get { Pump(); if(!string.IsNullOrEmpty(error)) return error; if(connecting) return "Connexion en cours"; if(!connected) return "Aucune session"; if(!locked) return "Lobby ouvert — "+members.Count+" joueur(s), 2 minimum"; return CanLoadWorld ? "Équipe complète — prête à partir" : "En attente des joueurs d'origine"; }
         }
 
         public void HostSession()
@@ -125,7 +127,7 @@ namespace RimWorldFrontiers.Sessions
             try
             {
                 await next.ConnectAsync(hostAddress.Trim(),port,lifetime.Token).ConfigureAwait(false);
-                string json=Encode(new LobbyPacket { Type="hello", PlayerId=playerId, Token=token, PlayerName=Normalize(playerName) });
+                string json=Encode(new LobbyPacket { Type="hello", SessionId=sessionId, PlayerId=playerId, Token=token, PlayerName=Normalize(playerName) });
                 await next.SendAsync(json,lifetime.Token).ConfigureAwait(false);
             }
             catch(Exception ex) { next.Dispose(); client=null; connecting=false; error=ex.Message; throw; }
@@ -134,6 +136,8 @@ namespace RimWorldFrontiers.Sessions
         {
             Pump();
             if(!isHost || !connected) throw new InvalidOperationException("Seul l'hôte peut verrouiller le lobby.");
+            if(members.Count<2) throw new InvalidOperationException("Il faut au moins deux joueurs connectés pour verrouiller ce monde.");
+            for(int i=0;i<members.Count;i++) if(!members[i].Connected) throw new InvalidOperationException("Tous les joueurs doivent être connectés avant de verrouiller le lobby.");
             locked=true; PersistManifest(); BroadcastSnapshot();
         }
         public void ForgetSavedLobby()
@@ -184,6 +188,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     LobbyPacket p=Decode(hm.Payload);
                     if(p.Type!="hello") continue;
+                    if(!string.IsNullOrEmpty(p.SessionId) && !string.Equals(p.SessionId,sessionId,StringComparison.Ordinal)) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Cette adresse héberge une autre session Frontiers."}); continue; }
                     LobbyMember m=Find(p.PlayerId);
                     if(m!=null)
                     {
