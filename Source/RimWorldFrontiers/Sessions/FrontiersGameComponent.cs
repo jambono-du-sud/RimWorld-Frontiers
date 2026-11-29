@@ -128,7 +128,16 @@ namespace RimWorldFrontiers.Sessions
         {
             base.GameComponentTick();
             if (host != null) DrainHostMessages();
-            if (client != null) DrainClientMessages();
+            if (client != null)
+            {
+                DrainClientMessages();
+                if (client != null && client.HasDisconnected)
+                {
+                    connected = false;
+                    connecting = false;
+                    Log.Warning("[Frontiers] La connexion à l'hôte LAN a été interrompue.");
+                }
+            }
             if (connected && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
             {
                 lastPresenceTick = Find.TickManager.TicksGame;
