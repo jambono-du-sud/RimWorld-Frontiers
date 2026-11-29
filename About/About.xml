@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>RimWorld Frontiers</name>
+  <author>RimWorld Frontiers contributors</author>
+  <packageId>jambono.rimworld.frontiers</packageId>
+  <description>LAN multiplayer with independent player colonies on one shared RimWorld planet. Early development build.</description>
+  <supportedVersions>
+    <li>1.5</li>
+    <li>1.6</li>
+  </supportedVersions>
+</ModMetaData>
