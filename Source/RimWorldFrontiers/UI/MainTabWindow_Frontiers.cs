@@ -99,7 +99,7 @@ namespace RimWorldFrontiers.UI
             {
                 if (colony.PlayerId == null || colony.PlayerId == session.LocalPlayerId) continue;
                 Widgets.Label(new Rect(12f, y, 250f, 24f),
-                    colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
+                    colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ", " + colony.FreeColonists + " colons)");
                 if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
                 {
                     try { session.RequestTrade(colony.PlayerId, actionDetails); }
