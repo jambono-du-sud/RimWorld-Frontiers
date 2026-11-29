@@ -88,9 +88,20 @@ namespace RimWorldFrontiers.UI
                     try { session.RequestAction(colony.PlayerId, "trade_offer", ""); }
                     catch (Exception ex) { status = ex.Message; }
                 }
-                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
+                if (Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
                 {
                     try { session.RequestAction(colony.PlayerId, "raid_declare", ""); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                y += 26f;
+                if (Widgets.ButtonText(new Rect(270f, y, 110f, 22f), "Diplomatie"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "diplomacy", ""); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                if (Widgets.ButtonText(new Rect(385f, y, 150f, 22f), "Transfert prisonnier"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "prisoner_transfer", ""); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 y += 28f;
