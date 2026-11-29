@@ -1,4 +1,4 @@
-name: Build and publish RimWorld 1.6 release
+name: Build and publish RimWorld 1.6 beta
 
 on:
   push:
@@ -18,19 +18,36 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Restore
-        run: dotnet restore Source/RimWorldFrontiers/RimWorldFrontiers.csproj
-      - name: Build
-        run: dotnet build Source/RimWorldFrontiers/RimWorldFrontiers.csproj --configuration Release --no-restore
-      - name: Package mod
+      - name: Validate XML definitions and About metadata
         shell: pwsh
         run: |
+          [xml]$about = Get-Content About/About.xml -Raw
+          if (-not $about.ModMetaData.name) { throw "About.xml is missing ModMetaData.name" }
+          Get-ChildItem Defs -Recurse -Filter *.xml | ForEach-Object { [xml](Get-Content $_.FullName -Raw) | Out-Null }
+      - name: Test LAN transport with two independent clients
+        run: dotnet run --project Tests/NetworkingSmokeTest/NetworkingSmokeTest.csproj --configuration Release
+      - name: Restore and build
+        run: |
+          dotnet restore Source/RimWorldFrontiers/RimWorldFrontiers.csproj
+          dotnet build Source/RimWorldFrontiers/RimWorldFrontiers.csproj --configuration Release --no-restore
+      - name: Package mod and build manifest
+        shell: pwsh
+        run: |
+          if (-not (Test-Path Assemblies/RimWorldFrontiers.dll)) { throw "Missing compiled mod assembly" }
           New-Item -ItemType Directory -Force -Path package/RimWorldFrontiers | Out-Null
           Copy-Item About package/RimWorldFrontiers/About -Recurse
           Copy-Item Defs package/RimWorldFrontiers/Defs -Recurse
           Copy-Item Assemblies package/RimWorldFrontiers/Assemblies -Recurse
+          @(
+            "Version: ${{ github.ref_name }}"
+            "Commit: ${{ github.sha }}"
+            "RimWorld target: 1.6"
+            "Build workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            "Validation: XML + two-client TCP smoke test + .NET build"
+            "Note: TCP smoke tests do not replace two-instance in-game testing."
+          ) | Set-Content package/RimWorldFrontiers/BUILD-MANIFEST.txt
           Compress-Archive -Path package/RimWorldFrontiers -DestinationPath RimWorldFrontiers-${{ github.ref_name }}.zip -Force
-      - name: Publish GitHub release
+      - name: Publish beta pre-release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
