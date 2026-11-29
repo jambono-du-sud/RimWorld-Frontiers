@@ -10,6 +10,7 @@ namespace RimWorldFrontiers.Sessions
         public string PlayerId;
         public string PlayerName;
         public string ColonyName;
+        public int FreeColonists;
 
         public override string Label
         {
@@ -27,7 +28,8 @@ namespace RimWorldFrontiers.Sessions
         {
             return "Colonie multijoueur distante\n" +
                 "Joueur : " + (PlayerName ?? "inconnu") + "\n" +
-                "Tuile : " + Tile;
+                "Tuile : " + Tile + "\n" +
+                "Colons libres : " + FreeColonists;
         }
 
         public override void ExposeData()
@@ -36,6 +38,7 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref PlayerId, "frontiersPlayerId");
             Scribe_Values.Look(ref PlayerName, "frontiersPlayerName");
             Scribe_Values.Look(ref ColonyName, "frontiersColonyName");
+            Scribe_Values.Look(ref FreeColonists, "frontiersFreeColonists");
         }
     }
 }
