@@ -665,6 +665,8 @@ namespace RimWorldFrontiers.Sessions
                         Thing source = available[j];
                         if (source == null || !source.Spawned || source.def != requestedDef || source.stackCount <= 0)
                             continue;
+                        if (!HasOnlySerializableComps(source))
+                            throw new InvalidOperationException("Cet objet possède des composants spéciaux non sérialisables par le transfert Frontiers : " + source.LabelShort);
                         int amount = Math.Min(remaining, source.stackCount);
                         Thing split = source.SplitOff(amount);
                         offer.Items.Add(CaptureTradeItem(split));
@@ -681,6 +683,15 @@ namespace RimWorldFrontiers.Sessions
                 throw;
             }
             return offer;
+        }
+
+        private static bool HasOnlySerializableComps(Thing thing)
+        {
+            ThingWithComps withComps = thing as ThingWithComps;
+            if (withComps == null || withComps.AllComps == null) return true;
+            for (int i = 0; i < withComps.AllComps.Count; i++)
+                if (!(withComps.AllComps[i] is CompQuality)) return false;
+            return true;
         }
 
         private static TradeItemStack CaptureTradeItem(Thing thing)
@@ -712,7 +723,8 @@ namespace RimWorldFrontiers.Sessions
                     TradeItemStack item = offer.Items[i];
                     ThingDef def = item == null ? null : DefDatabase<ThingDef>.GetNamedSilentFail(item.DefName);
                     if (def == null || def.category != ThingCategory.Item || item.Count < 1 || item.Count > 10000 ||
-                        item.Quality < -1 || item.Quality > 6 || item.HitPoints < 0)
+                        item.Quality < -1 || item.Quality > 6 || item.HitPoints < 0 ||
+                        (def.MadeFromStuff && string.IsNullOrEmpty(item.StuffDefName)))
                     {
                         reason = "Le transfert contient un objet ou une quantité invalide.";
                         return false;
@@ -767,6 +779,11 @@ namespace RimWorldFrontiers.Sessions
                     {
                         int amount = Math.Min(remaining, Math.Max(1, def.stackLimit));
                         Thing thing = ThingMaker.MakeThing(def, stuff);
+                        if (!HasOnlySerializableComps(thing))
+                        {
+                            thing.Destroy(DestroyMode.Vanish);
+                            throw new InvalidOperationException("Cet objet contient des composants spéciaux non pris en charge : " + def.defName);
+                        }
                         thing.stackCount = amount;
                         if (thing.def.useHitPoints && stack.HitPoints > 0)
                             thing.HitPoints = Math.Min(stack.HitPoints, thing.MaxHitPoints);
