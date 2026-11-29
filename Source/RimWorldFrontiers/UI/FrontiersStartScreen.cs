@@ -22,14 +22,15 @@ namespace RimWorldFrontiers
         [HarmonyPostfix]
         private static void AddButton()
         {
-            if(Widgets.ButtonText(new Rect(UI.screenWidth-206f,14f,190f,36f),"FRONTIERS  •  MULTIPLAYER"))
+            if(Widgets.ButtonText(new Rect(Screen.width-206f,14f,190f,36f),"FRONTIERS  •  MULTIPLAYER"))
                 Find.WindowStack.Add(new Dialog_FrontiersLobby());
         }
         internal static void InstallLoadGates()
         {
             Harmony h=new Harmony("jambono.rimworld.frontiers.worldgate");
-            PatchGate(h,typeof(Page_CreateWorldParams));
-            PatchGate(h,typeof(Page_SelectSave));
+            Type pageType=AccessTools.TypeByName("RimWorld.Page");
+            if(pageType!=null) PatchGate(h,pageType);
+            else PatchGate(h,typeof(Page_CreateWorldParams));
         }
         private static void PatchGate(Harmony h,Type type)
         {
