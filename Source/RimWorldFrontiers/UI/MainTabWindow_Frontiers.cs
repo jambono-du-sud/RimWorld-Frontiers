@@ -15,6 +15,7 @@ namespace RimWorldFrontiers.UI
         private string hostAddress = "127.0.0.1";
         private string portText = "27855";
         private string status = "Déconnecté";
+        private string actionDetails = string.Empty;
         private bool initialized;
 
         public override Vector2 RequestedTabSize { get { return new Vector2(560f, 520f); } }
@@ -44,6 +45,9 @@ namespace RimWorldFrontiers.UI
             Widgets.Label(new Rect(0f, y, inRect.width, 28f), "Port :");
             portText = Widgets.TextField(new Rect(110f, y, 100f, 28f), portText);
             y += 42f;
+            Widgets.Label(new Rect(0f, y, 110f, 28f), "Détails action");
+            actionDetails = Widgets.TextField(new Rect(110f, y, 390f, 28f), actionDetails);
+            y += 34f;
             if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Héberger cette partie"))
             {
                 try
@@ -98,23 +102,23 @@ namespace RimWorldFrontiers.UI
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
                 if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "trade_offer", ""); }
+                    try { session.RequestAction(colony.PlayerId, "trade_offer", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 if (Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "raid_declare", ""); }
+                    try { session.RequestAction(colony.PlayerId, "raid_declare", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 y += 26f;
                 if (Widgets.ButtonText(new Rect(270f, y, 110f, 22f), "Diplomatie"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "diplomacy", ""); }
+                    try { session.RequestAction(colony.PlayerId, "diplomacy", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 if (Widgets.ButtonText(new Rect(385f, y, 150f, 22f), "Transfert prisonnier"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "prisoner_transfer", ""); }
+                    try { session.RequestAction(colony.PlayerId, "prisoner_transfer", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
                 y += 28f;
