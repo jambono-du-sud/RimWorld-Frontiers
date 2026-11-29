@@ -114,6 +114,18 @@ namespace RimWorldFrontiers.Sessions
             }
         }
 
+        public void ForgetSavedSession()
+        {
+            if (connected || connecting) throw new InvalidOperationException("Déconnectez-vous avant d'effacer la session sauvegardée.");
+            sessionId = null;
+            playerId = null;
+            reconnectToken = null;
+            savedPlayers.Clear();
+            colonies.Clear();
+            knownPlayers.Clear();
+            SyncWorldMarkers();
+        }
+
         public void Disconnect()
         {
             if (host != null) { host.Dispose(); host = null; }
