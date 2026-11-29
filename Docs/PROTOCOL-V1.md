@@ -65,3 +65,13 @@ versions and load order. Hosts reject presence updates with a missing or differe
 fingerprint; clients ignore snapshots with a different fingerprint. The field is
 required by this implementation even though the envelope protocol version remains
 unchanged, so clients must run the same Frontiers build.
+
+
+### Trade transfer messages
+
+A `trade_offer` action carries a `TradeOfferPayload` containing item stack
+records (`DefName`, `StuffDefName`, `Count`, `Quality`, `HitPoints`). Once
+the target accepts, the host sends `trade_deliver` with a `TradeDeliveryPacket`
+to the target. The target replies with `trade_delivery_ack`. The host then sends
+`trade_finalize` or `trade_rollback` to the sender. The host persists the transfer
+state and redelivers unfinished deliveries/finalization notices on reconnect.
