@@ -25,3 +25,8 @@ The current gift pipeline is an inventory transfer between online players; it is
 6. Add pawn/animal transfer only after the item transaction is stable, with a second explicit confirmation for colonists.
 
 This staged approach avoids pretending that a local inventory transfer is already a shared-world caravan visit.
+
+
+## Current implementation branch
+
+The inventory gift picker and the host-validated gift escrow/delivery path are present in PR #6. PR #6 also includes its prerequisite session-pause and colony-identity branches in its diff against `main`; merge the prerequisite PRs in order and rebase/re-target before final integration.
