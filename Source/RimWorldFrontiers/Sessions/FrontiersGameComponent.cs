@@ -394,6 +394,7 @@ namespace RimWorldFrontiers.Sessions
                 MapTileCount = worldTileCount,
                 WorldSeed = worldSeed,
                 WorldFingerprint = worldFingerprint,
+                FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount,
                 LastSeenUtcTicks = DateTime.UtcNow.Ticks
             };
             UpsertColony(presence);
@@ -407,7 +408,7 @@ namespace RimWorldFrontiers.Sessions
                 PlayerId = playerId, PlayerName = playerName,
                 ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
                 Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
-                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, LastSeenUtcTicks = DateTime.UtcNow.Ticks
+                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount, LastSeenUtcTicks = DateTime.UtcNow.Ticks
             };
             SendClientMessage(new ProtocolMessage
             {
