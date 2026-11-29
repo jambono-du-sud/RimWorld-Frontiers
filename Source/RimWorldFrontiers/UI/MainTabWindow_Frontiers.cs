@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using RimWorldFrontiers.Networking;
+using RimWorld.Planet;
 using RimWorld;
 using RimWorldFrontiers.Sessions;
 using UnityEngine;
@@ -107,9 +108,15 @@ namespace RimWorldFrontiers.UI
                 }
                 if (Widgets.ButtonText(new Rect(385f, y, 110f, 24f), "Commerce"))
                 {
-                    status = "Le commerce négocié à deux côtés arrive dans la prochaine étape. Le bouton Cadeau permet déjà un transfert sécurisé.";
+                    status = "Le commerce négocié à deux côtés sera ajouté après les caravanes. Le bouton Cadeau permet déjà un transfert sécurisé.";
                 }
                 y += 26f;
+                if (Widgets.ButtonText(new Rect(270f, y, 220f, 24f), "Envoyer une caravane"))
+                {
+                    try { Find.WindowStack.Add(new Dialog_FrontiersSendCaravan(session, colony.PlayerId, colony.PlayerName)); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                y += 28f;
                 if (Widgets.ButtonText(new Rect(270f, y, 110f, 22f), "Diplomatie"))
                 {
                     try { session.RequestAction(colony.PlayerId, "diplomacy", actionDetails); }
@@ -128,6 +135,15 @@ namespace RimWorldFrontiers.UI
                 }
                 y += 28f;
                 if (y > inRect.height - 110f) break;
+            }
+            Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Caravanes des autres joueurs :");
+            y += 26f;
+            foreach (FrontiersCaravanPresence caravan in session.RemoteCaravans)
+            {
+                string state = caravan.Arrived ? "ARRIVÉE" : (caravan.Moving ? "en route" : "à l'arrêt");
+                Widgets.Label(new Rect(12f, y, inRect.width - 24f, 24f), caravan.CaravanLabel + " — " + caravan.OwnerName + " → " + caravan.TargetColonyName + " : " + state + " (" + caravan.PawnCount + " pions)");
+                y += 24f;
+                if (y > inRect.height - 60f) break;
             }
             Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Demandes reçues :");
             y += 26f;
