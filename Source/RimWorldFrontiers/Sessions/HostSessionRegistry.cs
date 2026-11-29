@@ -93,6 +93,14 @@ namespace RimWorldFrontiers.Sessions
                     response = Reject("Reconnect token is invalid or expired.");
                     return false;
                 }
+                foreach (KeyValuePair<int, SessionPlayer> active in playersByPeer)
+                {
+                    if (active.Value.PlayerId == player.PlayerId)
+                    {
+                        response = Reject("This player is already connected.");
+                        return false;
+                    }
+                }
                 player = new SessionPlayer(peerId, player.PlayerId, player.Name, false, player.ReconnectToken);
                 retainedPlayersByToken[hello.ReconnectToken] = player;
             }
