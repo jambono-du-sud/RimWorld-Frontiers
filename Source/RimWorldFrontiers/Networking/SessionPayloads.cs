@@ -74,7 +74,8 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 11)] public bool Arrived;
         [DataMember(Order = 12)] public List<TradeItemStack> Cargo;
         [DataMember(Order = 13)] public List<string> PawnLabels;
-        public string RouteId { get { return (OwnerPlayerId ?? string.Empty) + ":" + (CaravanId ?? string.Empty); } }
+        [DataMember(Order = 14)] public string RouteVisitId;
+        public string RouteId { get { return (OwnerPlayerId ?? string.Empty) + ":" + (CaravanId ?? string.Empty) + ":" + (string.IsNullOrEmpty(RouteVisitId) ? "legacy" : RouteVisitId); } }
         public void ExposeData()
         {
             Scribe_Values.Look(ref CaravanId, "caravanId");
@@ -90,6 +91,7 @@ namespace RimWorldFrontiers.Networking
             Scribe_Values.Look(ref Arrived, "arrived");
             Scribe_Collections.Look(ref Cargo, "cargo", LookMode.Deep);
             Scribe_Collections.Look(ref PawnLabels, "pawnLabels", LookMode.Value);
+            Scribe_Values.Look(ref RouteVisitId, "routeVisitId");
             if (Scribe.mode == LoadSaveMode.PostLoadInit) { if (Cargo == null) Cargo = new List<TradeItemStack>(); if (PawnLabels == null) PawnLabels = new List<string>(); }
         }
     }
