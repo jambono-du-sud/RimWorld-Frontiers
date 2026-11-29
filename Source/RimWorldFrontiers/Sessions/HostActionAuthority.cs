@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RimWorldFrontiers.Networking;
+using Verse;
 
 namespace RimWorldFrontiers.Sessions
 {
@@ -11,6 +12,7 @@ namespace RimWorldFrontiers.Sessions
         private readonly Dictionary<string, ActionResult> completed = new Dictionary<string, ActionResult>();
         private readonly Dictionary<string, PendingAction> pending = new Dictionary<string, PendingAction>();
         private long sequence;
+        private List<PendingAction> serializedPending = new List<PendingAction>();
 
         public ActionResult Submit(string actorPlayerId, ActionRequest request, ISet<string> knownPlayers)
         {
@@ -51,6 +53,35 @@ namespace RimWorldFrontiers.Sessions
             };
 
             return result;
+        }
+
+        public IList<ActionRequest> GetPendingForTarget(string targetPlayerId)
+        {
+            List<ActionRequest> result = new List<ActionRequest>();
+            foreach (PendingAction action in pending.Values)
+                if (action.Target == targetPlayerId)
+                    result.Add(new ActionRequest { RequestId = action.RequestId, TargetPlayerId = action.Target, Kind = action.Kind, Payload = action.Payload });
+            return result.AsReadOnly();
+        }
+
+        public void ExposeData()
+        {
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                serializedPending.Clear();
+                foreach (PendingAction action in pending.Values) serializedPending.Add(action);
+            }
+            Scribe_Values.Look(ref sequence, "frontiersActionSequence", 0L);
+            Scribe_Collections.Look(ref serializedPending, "frontiersPendingActions", LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                pending.Clear();
+                if (serializedPending != null)
+                    for (int i = 0; i < serializedPending.Count; i++)
+                        if (serializedPending[i] != null && !string.IsNullOrEmpty(serializedPending[i].RequestId))
+                            pending[serializedPending[i].RequestId] = serializedPending[i];
+                if (serializedPending == null) serializedPending = new List<PendingAction>();
+            }
         }
 
         public bool TryGetParticipants(string requestId, out string actorPlayerId, out string targetPlayerId)
@@ -112,7 +143,7 @@ namespace RimWorldFrontiers.Sessions
             return new ActionResult { RequestId = id, Accepted = false, State = "rejected", Reason = reason, AuthoritySequence = sequence };
         }
 
-        private sealed class PendingAction
+        private sealed class PendingAction : IExposable
         {
             public string RequestId;
             public string Actor;
@@ -120,6 +151,16 @@ namespace RimWorldFrontiers.Sessions
             public string Kind;
             public string Payload;
             public string State;
+
+            public void ExposeData()
+            {
+                Scribe_Values.Look(ref RequestId, "requestId");
+                Scribe_Values.Look(ref Actor, "actor");
+                Scribe_Values.Look(ref Target, "target");
+                Scribe_Values.Look(ref Kind, "kind");
+                Scribe_Values.Look(ref Payload, "payload");
+                Scribe_Values.Look(ref State, "state");
+            }
         }
     }
 }
