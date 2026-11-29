@@ -1,53 +1,41 @@
 # RimWorld Frontiers
 
-**Independent-colony multiplayer for RimWorld.** Each player owns and manages a separate colony on one shared world. Players can eventually trade, cooperate, form alliances, visit one another, or fight.
+**LAN multiplayer with independent colonies on one shared RimWorld world.** Each player owns and manages a separate colony. This is not shared-colony co-op.
 
-This project is **not** a shared-colony co-op mode: colony ownership and authority are per player.
+## Current status
 
-## Project status
+Early technical foundation. The repository now contains a TCP LAN transport layer and architecture notes. **There is not yet a playable mod, game UI, shared-world synchronization, or working raid/trade/capture integration.** Do not install this as a functional multiplayer release.
 
-Early development scaffold. No playable multiplayer synchronization is implemented yet.
+## Intended gameplay
 
-## Design goals
+- One player hosts directly from their PC; others join over the LAN using the host's local IP and port.
+- Every participant owns a separate colony on the same planet.
+- Other players' colonies should be represented as real world entities, not just decorative markers.
+- Trade, diplomacy, visits, raids, battles, prisoner capture and territory changes must be validated and reconciled across clients.
+- No Internet backend, account service, matchmaking server or relay is planned.
 
-- One authoritative host owns the canonical shared-world state.
-- Each connected player is assigned an independent colony identity.
-- The host validates ownership-sensitive commands (colony edits, trade, diplomacy, raids).
-- Network I/O runs away from RimWorld/Unity state; received messages are queued for processing on the game thread.
-- Disconnects and saves must not silently transfer colony ownership.
+## Technical foundation
 
-## Planned milestones
+- `Source/RimWorldFrontiers/Networking/PacketFraming.cs`: bounded length-prefixed UTF-8 frames.
+- `Source/RimWorldFrontiers/Networking/HostServer.cs`: host-side TCP listener and incoming message queue.
+- `Source/RimWorldFrontiers/Networking/LanClient.cs`: client-side TCP connection and incoming message queue.
+- `Docs/LAN-ARCHITECTURE.md`: authority model, simulation constraints and milestones.
 
-1. **Foundation:** mod entry point, configuration, protocol framing, host/client transport, session lifecycle.
-2. **Persistence:** stable player/colony IDs and host-side save/load.
-3. **World presence:** shared-world registry and colony presence.
-4. **Diplomacy and trade:** proposals, validation, atomic trade settlement.
-5. **Visits and conflict:** caravan/visit requests, raids and combat synchronization.
-6. **Hardening:** reconnects, version negotiation, abuse resistance and automated tests.
+Network tasks must never access Unity or RimWorld objects. The game thread will drain queued messages, validate them, and apply state changes. The host is authoritative for shared-world state and all cross-colony actions.
 
-## Repository layout (planned)
+## Important implementation constraint
 
-- `About/` — RimWorld mod metadata.
-- `Source/RimWorldFrontiers/` — C# mod and networking code.
-- `Docs/` — architecture and protocol notes.
-- `Tests/` — protocol and domain-level tests.
+RimWorld's normal raid, caravan, faction, pawn, prisoner and map systems assume one local simulation. Cross-player battles therefore need a carefully defined single authority and explicit reconciliation of pawn orders, damage, death, prisoners, loot and map/tick progression. A transport connection alone does not make these systems multiplayer.
 
-## Build prerequisites
+## Build
 
-- A compatible RimWorld installation.
-- .NET SDK / MSBuild compatible with the target RimWorld version.
-- RimWorld managed assemblies supplied locally by the developer.
+The networking foundation targets .NET Framework 4.7.2 and is isolated from RimWorld assemblies for now. Game integration will be pinned to the exact RimWorld version and local Managed assembly paths before a playable mod entry point is added. Do not commit proprietary RimWorld assemblies.
 
-Do not commit RimWorld game assemblies or other proprietary game files. The target game version and exact API references will be pinned once the local build environment is established.
+## Next milestones
 
-## Development principles
-
-- Never let a socket thread access Unity or RimWorld objects.
-- Treat every client message as untrusted input.
-- The host is authoritative for shared state and all cross-colony actions.
-- Keep the simulation model separate from transport and UI code.
-- Document limitations honestly; a networking scaffold is not yet a synchronized multiplayer game.
-
-## License
-
-Not specified yet. Do not assume this project is open for relicensing or reuse until a license is added.
+1. Protocol envelope, version negotiation, player handshake and stable player/colony IDs.
+2. Host-authoritative session registry and save/load.
+3. Shared planet representation using native RimWorld world objects.
+4. Trade and diplomacy with atomic host validation.
+5. Native visits, raids and single-authority cross-player combat.
+6. Capture/prisoner transfer, reconnect/recovery and LAN integration tests.
