@@ -1,5 +1,7 @@
 using System;
 using System.Threading.Tasks;
+using System.Collections.Generic;
+using RimWorldFrontiers.Networking;
 using RimWorld;
 using RimWorldFrontiers.Sessions;
 using UnityEngine;
@@ -78,10 +80,34 @@ namespace RimWorldFrontiers.UI
             y += 30f;
             foreach (var colony in session.Colonies)
             {
-                Widgets.Label(new Rect(12f, y, inRect.width - 12f, 24f),
+                if (colony.PlayerId == null) continue;
+                Widgets.Label(new Rect(12f, y, 250f, 24f),
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
-                y += 24f;
-                if (y > inRect.height - 28f) break;
+                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "trade_offer", ""); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "raid_declare", ""); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                y += 28f;
+                if (y > inRect.height - 110f) break;
+            }
+            Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Demandes reçues :");
+            y += 26f;
+            List<ActionRequest> requests = new List<ActionRequest>(session.IncomingActions);
+            foreach (ActionRequest request in requests)
+            {
+                Widgets.Label(new Rect(12f, y, 250f, 24f), request.Kind + " • " + request.RequestId.Substring(0, 8));
+                if (Widgets.ButtonText(new Rect(270f, y, 90f, 24f), "Accepter"))
+                    session.RespondToAction(request.RequestId, true);
+                if (Widgets.ButtonText(new Rect(365f, y, 90f, 24f), "Refuser"))
+                    session.RespondToAction(request.RequestId, false);
+                y += 28f;
+                if (y > inRect.height - 60f) break;
             }
             if (session.IsHost)
                 Widgets.Label(new Rect(0f, inRect.height - 26f, inRect.width, 24f), "IP locale à communiquer aux autres joueurs • Port " + session.Port);
