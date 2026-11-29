@@ -39,6 +39,11 @@ namespace RimWorldFrontiers.Sessions
         private const string IdKey = "Frontiers.Lobby.PlayerId";
         private const string TokenKey = "Frontiers.Lobby.Token";
         private const string NameKey = "Frontiers.Lobby.Name";
+        private const string SessionKey = "Frontiers.Lobby.Session";
+        private const string RosterKey = "Frontiers.Lobby.Roster";
+        private const string LockedKey = "Frontiers.Lobby.Locked";
+        private const string AddressKey = "Frontiers.Lobby.Address";
+        private const string PortKey = "Frontiers.Lobby.Port";
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
         private readonly List<LobbyMember> members = new List<LobbyMember>();
@@ -59,6 +64,16 @@ namespace RimWorldFrontiers.Sessions
             playerId = PlayerPrefs.GetString(IdKey, "");
             token = PlayerPrefs.GetString(TokenKey, "");
             playerName = PlayerPrefs.GetString(NameKey, "Player");
+            hostAddress = PlayerPrefs.GetString(AddressKey, "127.0.0.1");
+            port = PlayerPrefs.GetInt(PortKey, 27855);
+            sessionId = PlayerPrefs.GetString(SessionKey, "");
+            locked = PlayerPrefs.GetInt(LockedKey, 0) == 1;
+            string savedRoster = PlayerPrefs.GetString(RosterKey, "");
+            if (!string.IsNullOrEmpty(savedRoster))
+            {
+                try { LobbyPacket saved = Decode(savedRoster); if (saved.Members != null) members.AddRange(saved.Members); }
+                catch { members.Clear(); locked = false; }
+            }
             if (string.IsNullOrEmpty(playerId)) playerId = Guid.NewGuid().ToString("N");
             if (string.IsNullOrEmpty(token)) token = Guid.NewGuid().ToString("N");
             PlayerPrefs.SetString(IdKey, playerId);
@@ -73,6 +88,7 @@ namespace RimWorldFrontiers.Sessions
         public bool IsConnected { get { Pump(); return connected; } }
         public bool IsConnecting { get { return connecting; } }
         public bool IsLocked { get { Pump(); return locked; } }
+        public bool HasLockedManifest { get { return PlayerPrefs.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(PlayerPrefs.GetString(SessionKey, "")); } }
         public IList<LobbyMember> Members { get { Pump(); return members.AsReadOnly(); } }
         public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count==0) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected) return false; return true; } }
         public string Status
@@ -83,9 +99,19 @@ namespace RimWorldFrontiers.Sessions
         public void HostSession()
         {
             EnsureIdle();
-            sessionId = Guid.NewGuid().ToString("N"); isHost=true; locked=false; connected=true; error=null;
-            members.Clear(); peerPlayers.Clear();
-            members.Add(new LobbyMember { PlayerId=playerId, PlayerName=Normalize(playerName), Connected=true, IsHost=true });
+            bool resume = HasLockedManifest && !string.IsNullOrEmpty(sessionId);
+            if (!resume) { sessionId = Guid.NewGuid().ToString("N"); members.Clear(); locked=false; }
+            isHost=true; connected=true; error=null; peerPlayers.Clear();
+            LobbyMember local = Find(playerId);
+            if (local == null)
+            {
+                if (locked) throw new InvalidOperationException("Ce monde verrouillé appartient à un autre hôte.");
+                local = new LobbyMember { PlayerId=playerId, PlayerName=Normalize(playerName), IsHost=true };
+                members.Insert(0, local);
+            }
+            local.PlayerName=Normalize(playerName); local.IsHost=true; local.Connected=true;
+            for (int i=0;i<members.Count;i++) if(members[i].PlayerId!=playerId) members[i].Connected=false;
+            PersistManifest();
             host = new HostServer(IPAddress.Any,port);
             try { host.Start(); } catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
         }
@@ -94,6 +120,7 @@ namespace RimWorldFrontiers.Sessions
             EnsureIdle();
             if(string.IsNullOrWhiteSpace(hostAddress)) throw new ArgumentException("Adresse de l'hôte requise.");
             connecting=true; error=null;
+            PlayerPrefs.SetString(AddressKey, hostAddress.Trim()); PlayerPrefs.SetInt(PortKey, port); PlayerPrefs.Save();
             LanClient next=new LanClient(); client=next;
             try
             {
@@ -107,7 +134,26 @@ namespace RimWorldFrontiers.Sessions
         {
             Pump();
             if(!isHost || !connected) throw new InvalidOperationException("Seul l'hôte peut verrouiller le lobby.");
-            locked=true; BroadcastSnapshot();
+            locked=true; PersistManifest(); BroadcastSnapshot();
+        }
+        public void ForgetSavedLobby()
+        {
+            if (connected || connecting) throw new InvalidOperationException("Déconnectez-vous avant d'effacer le monde enregistré.");
+            PlayerPrefs.DeleteKey(SessionKey); PlayerPrefs.DeleteKey(RosterKey); PlayerPrefs.DeleteKey(LockedKey);
+            PlayerPrefs.Save(); sessionId=null; locked=false; members.Clear(); error=null;
+        }
+        private void PersistManifest()
+        {
+            if (!isHost && !locked) return;
+            LobbyPacket manifest = new LobbyPacket { Type="manifest", SessionId=sessionId, Locked=locked };
+            for(int i=0;i<members.Count;i++)
+                manifest.Members.Add(new LobbyMember { PlayerId=members[i].PlayerId, PlayerName=members[i].PlayerName, Connected=false, IsHost=members[i].IsHost });
+            PlayerPrefs.SetString(SessionKey, sessionId ?? "");
+            PlayerPrefs.SetString(RosterKey, Encode(manifest));
+            PlayerPrefs.SetInt(LockedKey, locked ? 1 : 0);
+            PlayerPrefs.SetString(AddressKey, hostAddress ?? "127.0.0.1");
+            PlayerPrefs.SetInt(PortKey, port);
+            PlayerPrefs.Save();
         }
         public void Disconnect()
         {
@@ -173,6 +219,7 @@ namespace RimWorldFrontiers.Sessions
                     {
                         sessionId=p.SessionId; locked=p.Locked; members.Clear();
                         if(p.Members!=null) members.AddRange(p.Members);
+                        PersistManifest();
                     }
                 }
                 catch(Exception ex) { error=ex.Message; }
@@ -184,6 +231,7 @@ namespace RimWorldFrontiers.Sessions
             LobbyPacket p=new LobbyPacket{Type="snapshot",SessionId=sessionId,Locked=locked};
             for(int i=0;i<members.Count;i++) p.Members.Add(new LobbyMember{PlayerId=members[i].PlayerId,PlayerName=members[i].PlayerName,Connected=members[i].Connected,IsHost=members[i].IsHost});
             string json=Encode(p);
+            if(locked) PersistManifest();
             if(host==null) return;
             foreach(int peer in new List<int>(peerPlayers.Keys)) SendRaw(peer,json);
         }
