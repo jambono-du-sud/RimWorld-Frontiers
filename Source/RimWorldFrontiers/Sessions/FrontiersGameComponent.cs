@@ -45,7 +45,7 @@ namespace RimWorldFrontiers.Sessions
         private int lastPresenceTick = -600;
         private bool sessionPaused, pauseDialogOpen, waitingForReconnect, endSessionPending;
         private string disconnectedPlayerName = string.Empty;
-        private long pauseDeadlineUtcTicks, endSessionDeadlineUtcTicks;
+        private long pauseDeadlineUtcTicks, endSessionDeadlineUtcTicks, nextReconnectAttemptUtcTicks;
         public bool IsSessionPaused { get { return sessionPaused; } }
         public bool IsWaitingForReconnect { get { return waitingForReconnect; } }
         public string DisconnectedPlayerName { get { return disconnectedPlayerName; } }
@@ -72,6 +72,7 @@ namespace RimWorldFrontiers.Sessions
         {
             get
             {
+                if (sessionPaused) return "Session en pause — " + disconnectedPlayerName + " déconnecté (" + PauseRemainingSeconds + " s)";
                 if (connecting) return "Connexion en cours...";
                 if (connected) return isHost ? "Hôte LAN actif" : "Connecté à " + hostAddress;
                 return "Déconnecté";
@@ -177,6 +178,30 @@ namespace RimWorldFrontiers.Sessions
         public override void GameComponentUpdate()
         {
             base.GameComponentUpdate();
+            // Network queues are deliberately pumped from Update as well as Tick:
+            // a force-paused RimWorld simulation must still accept reconnect handshakes.
+            if (host != null) DrainHostMessages();
+            if (client != null)
+            {
+                DrainClientMessages();
+                if (client != null && client.HasDisconnected)
+                {
+                    client.Dispose();
+                    client = null;
+                    connected = false;
+                    connecting = false;
+                    if (!sessionPaused) BeginLocalPause("Hôte");
+                }
+            }
+            if (sessionPaused && !isHost && !connected && !connecting && DateTime.UtcNow.Ticks >= nextReconnectAttemptUtcTicks)
+            {
+                nextReconnectAttemptUtcTicks = DateTime.UtcNow.AddSeconds(3).Ticks;
+                Task retry = JoinHostAsync(hostAddress, port);
+                retry.ContinueWith(delegate(Task t)
+                {
+                    if (t.IsFaulted) Log.Warning("[Frontiers] Reconnexion automatique en attente : " + t.Exception.GetBaseException().Message);
+                });
+            }
             if (sessionPaused)
             {
                 if (!pauseDialogOpen && Current.Game == game)
@@ -202,6 +227,8 @@ namespace RimWorldFrontiers.Sessions
                 DrainClientMessages();
                 if (client != null && client.HasDisconnected)
                 {
+                    client.Dispose();
+                    client = null;
                     connected = false;
                     connecting = false;
                     BeginLocalPause("Hôte");
