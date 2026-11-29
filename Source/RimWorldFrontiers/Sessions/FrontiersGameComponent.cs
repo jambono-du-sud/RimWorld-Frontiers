@@ -26,6 +26,8 @@ namespace RimWorldFrontiers.Sessions
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
         private List<FrontiersCaravanPresence> remoteCaravans = new List<FrontiersCaravanPresence>();
         private List<LocalCaravanRoute> localCaravanRoutes = new List<LocalCaravanRoute>();
+        private List<string> sentCaravanInvitations = new List<string>();
+        private readonly HashSet<string> shownCaravanInvitationIds = new HashSet<string>();
         private List<RemotePlayerRecord> remotePlayers = new List<RemotePlayerRecord>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
         private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
@@ -215,6 +217,7 @@ namespace RimWorldFrontiers.Sessions
                 }
                 PumpPauseTimer();
             }
+            ShowPendingCaravanInvitation();
             if (endSessionPending && DateTime.UtcNow.Ticks >= endSessionDeadlineUtcTicks)
             {
                 endSessionPending = false;
@@ -654,6 +657,7 @@ namespace RimWorldFrontiers.Sessions
                     snapshot.Caravans.AddRange(colonies[i].Caravans);
             remoteCaravans.Clear();
             remoteCaravans.AddRange(snapshot.Caravans);
+            ProcessArrivedCaravanInvitations(snapshot.Caravans);
             SyncRemoteCaravanMarkers();
             ProtocolMessage packet = new ProtocolMessage
             {
@@ -812,6 +816,85 @@ namespace RimWorldFrontiers.Sessions
             if (isHost) PublishSnapshot(); else SendClientPresence();
         }
 
+
+        private List<TradeItemStack> BuildCaravanCargo(Caravan caravan)
+        {
+            List<TradeItemStack> cargo = new List<TradeItemStack>();
+            if (caravan == null || caravan.GoodsListForReading == null) return cargo;
+            for (int i = 0; i < caravan.GoodsListForReading.Count && cargo.Count < 64; i++)
+            {
+                Thing thing = caravan.GoodsListForReading[i];
+                if (thing == null || thing.def == null || thing.def.category != ThingCategory.Item || !HasOnlySerializableComps(thing)) continue;
+                cargo.Add(CaptureTradeItem(thing));
+            }
+            return cargo;
+        }
+
+        private List<string> BuildCaravanPawnLabels(Caravan caravan)
+        {
+            List<string> labels = new List<string>();
+            if (caravan == null || caravan.PawnsListForReading == null) return labels;
+            for (int i = 0; i < caravan.PawnsListForReading.Count && i < 128; i++)
+            {
+                Pawn pawn = caravan.PawnsListForReading[i];
+                if (pawn != null) labels.Add(pawn.LabelShort + (pawn.RaceProps.Animal ? " (animal)" : ""));
+            }
+            return labels;
+        }
+
+        private void ProcessArrivedCaravanInvitations(IList<FrontiersCaravanPresence> caravans)
+        {
+            if (!isHost || registry == null || caravans == null || sessionPaused) return;
+            for (int i = 0; i < caravans.Count; i++)
+            {
+                FrontiersCaravanPresence caravan = caravans[i];
+                if (caravan == null || !caravan.Arrived || caravan.Moving || string.IsNullOrEmpty(caravan.RouteId) || string.IsNullOrEmpty(caravan.TargetPlayerId) || sentCaravanInvitations.Contains(caravan.RouteId)) continue;
+                ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == caravan.TargetPlayerId; });
+                if (target == null || caravan.Tile != target.Tile || caravan.OwnerPlayerId == target.PlayerId) continue;
+                int targetPeer;
+                if (!registry.TryGetPeerId(target.PlayerId, out targetPeer) && target.PlayerId != playerId) continue;
+                ActionRequest invite = new ActionRequest { RequestId = Guid.NewGuid().ToString("N"), Kind = "caravan_invite", TargetPlayerId = target.PlayerId, Payload = SessionPayloadCodec.Serialize(caravan) };
+                ActionResult accepted = actions.Submit(caravan.OwnerPlayerId, invite, knownPlayers);
+                if (!accepted.Accepted) { Log.Warning("[Frontiers] Invitation de caravane refusée par l'hôte : " + accepted.Reason); continue; }
+                sentCaravanInvitations.Add(caravan.RouteId);
+                if (target.PlayerId == playerId) incomingActions.Add(invite);
+                else SendHostMessage(targetPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = caravan.OwnerName, JsonData = SessionPayloadCodec.Serialize(invite) });
+                Log.Message("[Frontiers] Invitation de commerce envoyée à " + target.PlayerName + " pour la caravane " + caravan.CaravanLabel + ".");
+            }
+        }
+
+        private void ShowPendingCaravanInvitation()
+        {
+            if (!connected || Current.Game != game) return;
+            for (int i = 0; i < incomingActions.Count; i++)
+            {
+                ActionRequest request = incomingActions[i];
+                if (request == null || request.Kind != "caravan_invite" || shownCaravanInvitationIds.Contains(request.RequestId)) continue;
+                shownCaravanInvitationIds.Add(request.RequestId);
+                Find.WindowStack.Add(new Dialog_FrontiersCaravanInvite(this, request));
+                break;
+            }
+        }
+
+        private void OpenCaravanTradeForParticipants(ActionRequest invite, string ownerId, string targetId)
+        {
+            FrontiersCaravanPresence manifest = SessionPayloadCodec.Deserialize<FrontiersCaravanPresence>(invite.Payload);
+            CaravanTradeInvitePayload payload = new CaravanTradeInvitePayload { RequestId = invite.RequestId, OwnerPlayerId = ownerId, TargetPlayerId = targetId, Manifest = manifest };
+            ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "caravan_trade_open", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(payload) };
+            if (ownerId == playerId || targetId == playerId) OpenCaravanTradeDialog(payload);
+            int ownerPeer; if (registry != null && registry.TryGetPeerId(ownerId, out ownerPeer)) SendHostMessage(ownerPeer, packet);
+            int targetPeer; if (registry != null && registry.TryGetPeerId(targetId, out targetPeer)) SendHostMessage(targetPeer, packet);
+        }
+
+        private void OpenCaravanTradeDialog(CaravanTradeInvitePayload payload)
+        {
+            if (payload == null || payload.Manifest == null) return;
+            Find.WindowStack.Add(new Dialog_FrontiersCaravanTrade(this, payload));
+        }
+
+        public void RespondToCaravanInvitation(string requestId, bool accept) { RespondToAction(requestId, accept); }
+        public void OpenTradeOfferForCaravan(string targetPlayerId, string itemSpecification) { RequestTrade(targetPlayerId, itemSpecification); }
+
         private void UpdateLocalCaravanRoutes()
         {
             if (!connected || Find.WorldObjects == null) return;
@@ -837,7 +920,7 @@ namespace RimWorldFrontiers.Sessions
                 LocalCaravanRoute route = localCaravanRoutes[i];
                 Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
                 if (caravan == null) continue;
-                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived });
+                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived, Cargo = BuildCaravanCargo(caravan), PawnLabels = BuildCaravanPawnLabels(caravan) });
             }
             return result;
         }
@@ -1419,6 +1502,7 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
             Scribe_Collections.Look(ref remoteCaravans, "frontiersRemoteCaravans", LookMode.Deep);
             Scribe_Collections.Look(ref localCaravanRoutes, "frontiersLocalCaravanRoutes", LookMode.Deep);
+            Scribe_Collections.Look(ref sentCaravanInvitations, "frontiersSentCaravanInvitations", LookMode.Value);
             Scribe_Collections.Look(ref remotePlayers, "frontiersRemotePlayers", LookMode.Deep);
             Scribe_Collections.Look(ref localTradeEscrows, "frontiersLocalTradeEscrows", LookMode.Deep);
             Scribe_Collections.Look(ref tradeTransfers, "frontiersTradeTransfers", LookMode.Deep);
@@ -1428,6 +1512,7 @@ namespace RimWorldFrontiers.Sessions
                 if (colonies == null) colonies = new List<ColonyPresence>();
                 if (remoteCaravans == null) remoteCaravans = new List<FrontiersCaravanPresence>();
                 if (localCaravanRoutes == null) localCaravanRoutes = new List<LocalCaravanRoute>();
+                if (sentCaravanInvitations == null) sentCaravanInvitations = new List<string>();
                 if (remotePlayers == null) remotePlayers = new List<RemotePlayerRecord>();
                 if (localTradeEscrows == null) localTradeEscrows = new List<LocalTradeEscrow>();
                 if (tradeTransfers == null) tradeTransfers = new List<TradeTransferRecord>();
