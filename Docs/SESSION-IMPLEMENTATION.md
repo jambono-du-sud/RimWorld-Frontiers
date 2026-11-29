@@ -6,9 +6,9 @@ The Frontiers LAN main tab is registered through a MainButtonDef. In a loaded ga
 This is an in-game tab, not a standalone main-menu lobby. The host must load a world and start hosting from inside that save.
 
 ## Session handshake and reconnect
-The client sends protocol-v1 hello with its player name and, when reconnecting, its saved session ID and reconnect token. The host validates the protocol, checks the session ID/token, prevents duplicate names and simultaneous use of one reconnect token, and returns a stable player ID plus reconnect token. The host persists player IDs/names/tokens in the save. The client persists its own session ID/player ID/token and host address/port.
+The client sends protocol-v1 hello with its player name and, when reconnecting, its saved session ID and reconnect token. The host validates the protocol, checks the session ID/token, prevents duplicate names and simultaneous use of one reconnect token, and returns a stable player ID plus reconnect token. The host persists player IDs/names/tokens and pending action proposals in the save. The client persists its own session ID/player ID/token and host address/port. On reconnect, pending requests addressed to that player are re-delivered.
 
-TCP sockets are intentionally not serialized. After loading a save, the player must press Join again. The host must load its save and start hosting on the same session before clients reconnect. Explicit token expiry/rotation remains future work.
+TCP sockets are intentionally not serialized. After loading a save, the player must press Join again. The host must load its save and start hosting on the same session before clients reconnect. Explicit token expiry/rotation remains future work. Completed action-result history is not yet persisted.
 
 ## Colony presence and world markers
 Every 600 game ticks, each peer sends its player ID, player name, colony label, map tile, world seed and world tile count. The host verifies seed and tile count against its own world, updates presence and broadcasts a snapshot. Clients store the snapshot and show colonies in the Frontiers tab.
