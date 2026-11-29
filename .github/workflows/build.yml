@@ -16,6 +16,8 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Test LAN transport with two clients
+        run: dotnet run --project Tests/NetworkingSmokeTest/NetworkingSmokeTest.csproj --configuration Release
       - name: Restore
         run: dotnet restore Source/RimWorldFrontiers/RimWorldFrontiers.csproj
       - name: Build
