@@ -278,6 +278,13 @@ namespace RimWorldFrontiers.Sessions
                                 SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(offline) });
                                 continue;
                             }
+                            string validationReason;
+                            if (request.Kind == "trade_offer" && !ValidateTradeOffer(request.Payload, out validationReason))
+                            {
+                                ActionResult invalidTrade = new ActionResult { RequestId = request.RequestId, Accepted = false, State = "rejected", Reason = validationReason };
+                                SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(invalidTrade) });
+                                continue;
+                            }
                             ActionResult result = actions.Submit(peer.PlayerId.ToString("N"), request, knownPlayers);
                             SendHostMessage(message.PeerId, new ProtocolMessage
                             {
@@ -926,14 +933,33 @@ namespace RimWorldFrontiers.Sessions
 
         public void RequestAction(string targetPlayerId, string kind, string payload)
         {
-            if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId)) throw new InvalidOperationException("Session indisponible ou monde incompatible.");
-            ActionRequest request = new ActionRequest { RequestId = Guid.NewGuid().ToString("N"), TargetPlayerId = targetPlayerId, Kind = kind, Payload = payload };
+            if (kind == "trade_offer")
+                throw new InvalidOperationException("Utilisez le transfert de ressources Frontiers pour réserver et sécuriser les objets.");
+            SubmitActionRequest(new ActionRequest
+            {
+                RequestId = Guid.NewGuid().ToString("N"),
+                TargetPlayerId = targetPlayerId,
+                Kind = kind,
+                Payload = payload
+            });
+        }
+
+        private void SubmitActionRequest(ActionRequest request)
+        {
+            if (!connected || !worldCompatible || request == null || string.IsNullOrEmpty(request.TargetPlayerId))
+                throw new InvalidOperationException("Session indisponible ou monde incompatible.");
+            if (request.Kind == "trade_offer")
+            {
+                string reason;
+                if (!ValidateTradeOffer(request.Payload, out reason))
+                    throw new InvalidOperationException(reason);
+            }
             if (isHost)
             {
                 ActionResult result = actions.Submit(playerId, request, knownPlayers);
                 if (!result.Accepted) throw new InvalidOperationException(result.Reason);
                 int targetPeer;
-                if (!registry.TryGetPeerId(targetPlayerId, out targetPeer))
+                if (!registry.TryGetPeerId(request.TargetPlayerId, out targetPeer))
                     throw new InvalidOperationException("Le joueur cible n'est pas connecté.");
                 SendHostMessage(targetPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = playerName, JsonData = SessionPayloadCodec.Serialize(request) });
                 return;
@@ -948,6 +974,8 @@ namespace RimWorldFrontiers.Sessions
             {
                 string actorId;
                 string targetId;
+                ActionRequest originalRequest;
+                actions.TryGetPendingRequest(requestId, out originalRequest);
                 actions.TryGetParticipants(requestId, out actorId, out targetId);
                 ActionResult result = actions.Respond(requestId, playerId, accept);
                 int actorPeer;
@@ -955,6 +983,10 @@ namespace RimWorldFrontiers.Sessions
                     SendHostMessage(actorPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(result) });
                 Log.Message("[Frontiers] Réponse locale : " + result.State);
                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
+                if (originalRequest != null && originalRequest.Kind == "trade_offer" && result.Accepted)
+                    BeginTradeTransfer(originalRequest, actorId, targetId);
+                else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                    RollbackLocalTrade(requestId);
                 return;
             }
             SendClientMessage(new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_request", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(response) });
