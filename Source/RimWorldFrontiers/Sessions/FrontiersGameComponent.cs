@@ -595,34 +595,43 @@ namespace RimWorldFrontiers.Sessions
 
         private void RefreshLocalColony()
         {
-            if (Find.CurrentMap == null || string.IsNullOrEmpty(playerId)) return;
-            ColonyPresence presence = new ColonyPresence
+            if (string.IsNullOrEmpty(playerId)) return;
+            ColonyPresence presence = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == playerId; });
+            if (Find.CurrentMap != null)
             {
-                PlayerId = playerId,
-                PlayerName = playerName,
-                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
-                Tile = Find.CurrentMap.Tile,
-                MapTileCount = worldTileCount,
-                WorldSeed = worldSeed,
-                WorldFingerprint = worldFingerprint,
-                FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount,
-                LastSeenUtcTicks = DateTime.UtcNow.Ticks,
-                Caravans = BuildLocalCaravanPresence()
-            };
+                if (presence == null) presence = new ColonyPresence();
+                presence.PlayerId = playerId;
+                presence.PlayerName = playerName;
+                presence.ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label;
+                presence.Tile = Find.CurrentMap.Tile;
+                presence.MapTileCount = worldTileCount;
+                presence.WorldSeed = worldSeed;
+                presence.WorldFingerprint = worldFingerprint;
+                presence.FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount;
+            }
+            if (presence == null) return;
+            presence.LastSeenUtcTicks = DateTime.UtcNow.Ticks;
+            presence.Caravans = BuildLocalCaravanPresence();
             UpsertColony(presence);
         }
 
         private void SendClientPresence()
         {
-            if (client == null || !connected || Find.CurrentMap == null) return;
-            ColonyPresence presence = new ColonyPresence
+            if (client == null || !connected || string.IsNullOrEmpty(playerId)) return;
+            ColonyPresence presence = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == playerId; });
+            if (Find.CurrentMap != null)
             {
-                PlayerId = playerId, PlayerName = playerName,
-                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
-                Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
-                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount, LastSeenUtcTicks = DateTime.UtcNow.Ticks,
-                Caravans = BuildLocalCaravanPresence()
-            };
+                if (presence == null) presence = new ColonyPresence();
+                presence.PlayerId = playerId; presence.PlayerName = playerName;
+                presence.ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label;
+                presence.Tile = Find.CurrentMap.Tile; presence.MapTileCount = worldTileCount;
+                presence.WorldSeed = worldSeed; presence.WorldFingerprint = worldFingerprint;
+                presence.FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount;
+            }
+            if (presence == null) return;
+            presence.LastSeenUtcTicks = DateTime.UtcNow.Ticks;
+            presence.Caravans = BuildLocalCaravanPresence();
+            UpsertColony(presence);
             SendClientMessage(new ProtocolMessage
             {
                 Version = ProtocolCodec.CurrentVersion, Type = "colony_presence",
@@ -643,6 +652,8 @@ namespace RimWorldFrontiers.Sessions
             for (int i = 0; i < colonies.Count; i++)
                 if (colonies[i] != null && colonies[i].Caravans != null)
                     snapshot.Caravans.AddRange(colonies[i].Caravans);
+            remoteCaravans.Clear();
+            remoteCaravans.AddRange(snapshot.Caravans);
             SyncRemoteCaravanMarkers();
             ProtocolMessage packet = new ProtocolMessage
             {
