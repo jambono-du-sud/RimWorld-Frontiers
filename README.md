@@ -8,14 +8,14 @@
 - Direct TCP over LAN; no Internet backend, account service, matchmaking server or relay.
 
 ## Current development status
-This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots, saved player identities and reconnect tokens, native world-map marker objects for remote colonies, and a host-authoritative request state machine for trade/raid/diplomacy/prisoner-transfer proposals.
+This branch adds an in-game Frontiers LAN tab, host/client session lifecycle, a versioned hello/welcome handshake, colony-presence snapshots, saved player identities and reconnect tokens, native remote factions and settlements on the world map, and a host-authoritative request state machine for trade/raid/diplomacy/prisoner-transfer proposals.
 
-**It is not yet a complete playable multiplayer mod.** Remote colonies are represented by saved, selectable world-map markers and session records; they are not yet native settlements with their own factions, maps or pawns. Trade acceptance does not yet move items, raid acceptance does not yet start a synchronized battle, battle results do not yet reconcile pawns/loot, and prisoner transfer does not yet move a Pawn between saves. This branch still requires a successful CI build and in-game LAN testing.
+**It is not yet a complete playable multiplayer mod.** Remote colonies now have distinct native RimWorld factions and native Settlement world objects, with stable player-to-faction references persisted in the save. Their colony maps, pawns, inventories and simulation are still not hosted or synchronized; entering/attacking these settlements is not yet a multiplayer battle. Trade acceptance does not yet move items, raid acceptance does not yet start a synchronized battle, battle results do not yet reconcile pawns/loot, and prisoner transfer does not yet move a Pawn between saves. This branch still requires a successful CI build and in-game LAN testing.
 
 ## Added in this branch
 - Source/RimWorldFrontiers/UI/MainTabWindow_Frontiers.cs: in-game LAN panel to host or join, inspect remote colony presence, submit trade/raid/diplomacy/prisoner-transfer proposals, and respond to incoming requests.
 - Source/RimWorldFrontiers/Sessions/FrontiersGameComponent.cs: game-thread session lifecycle, queue processing, periodic presence publication, save/load metadata, reconnect flow and world-marker reconciliation.
-- Source/RimWorldFrontiers/Sessions/RemoteColonyMarker.cs: persistent world-map object used to display a remote colony without generating a fake local map.
+- Source/RimWorldFrontiers/Sessions/RemotePlayerRecord.cs and Defs/FactionDefs/FrontiersPlayerFaction.xml: persistent mapping from LAN player IDs to native RimWorld factions and settlements.
 - Source/RimWorldFrontiers/Sessions/HostSessionRegistry.cs: stable player IDs, duplicate-name checks, retained reconnect tokens and session restoration.
 - Source/RimWorldFrontiers/Sessions/HostActionAuthority.cs: host-side validation and state transitions for trade, raid, diplomacy and prisoner-transfer requests. This is a request/approval layer, not game-effect implementation.
 - Source/RimWorldFrontiers/Networking/SessionPayloads.cs: serializable colony presence, world snapshots and action DTOs.
