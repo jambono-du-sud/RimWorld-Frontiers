@@ -141,7 +141,8 @@ namespace RimWorldFrontiers.Sessions
             }
             local.PlayerName=Normalize(playerName); local.IsHost=true; local.Connected=true;
             ApplyLocalProfile(local);
-            for (int i=0;i<members.Count;i++) if(members[i].PlayerId!=playerId) members[i].Connected=false;
+            for (int i=0;i<members.Count;i++) { members[i].Ready=false; if(members[i].PlayerId!=playerId) members[i].Connected=false; }
+            ready=false; PlayerPrefs.SetInt(ReadyKey,0);
             PersistManifest();
             host = new HostServer(IPAddress.Any,port);
             try { host.Start(); } catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
@@ -295,7 +296,7 @@ namespace RimWorldFrontiers.Sessions
             foreach(int peer in new List<int>(peerPlayers.Keys)) SendRaw(peer,json);
         }
         private void SendHost(int peer,LobbyPacket p) { SendRaw(peer,Encode(p)); }
-        private void SendClient(LobbyPacket p) { LanClient current=client; if(current==null) return; Task.Run(async delegate { try { await current.SendAsync(Encode(p),lifetime.Token).ConfigureAwait(false); } catch(Exception ex) { error=ex.Message; } });
+        private void SendClient(LobbyPacket p) { LanClient current=client; if(current==null) return; Task.Run(async delegate { try { await current.SendAsync(Encode(p),lifetime.Token).ConfigureAwait(false); } catch(Exception ex) { error=ex.Message; } }); }
         private void SendRaw(int peer,string json)
         {
             HostServer current=host; if(current==null) return;
