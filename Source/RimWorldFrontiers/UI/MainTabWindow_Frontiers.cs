@@ -121,6 +121,12 @@ namespace RimWorldFrontiers.UI
                     try { session.RequestAction(colony.PlayerId, "prisoner_transfer", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
+                y += 26f;
+                if (Widgets.ButtonText(new Rect(270f, y, 160f, 22f), "Demander de l'aide"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "aid_request", string.IsNullOrWhiteSpace(actionDetails) ? "Demande de renforts" : actionDetails); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
                 y += 28f;
                 if (y > inRect.height - 110f) break;
             }
