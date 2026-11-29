@@ -758,6 +758,8 @@ namespace RimWorldFrontiers.Sessions
             }
 
             List<Thing> created = new List<Thing>();
+            List<Thing> placedResults = new List<Thing>();
+            List<int> placedCounts = new List<int>();
             try
             {
                 if (offer == null || offer.Items == null || offer.Items.Count == 0)
@@ -799,8 +801,12 @@ namespace RimWorldFrontiers.Sessions
 
                 for (int i = 0; i < created.Count; i++)
                 {
-                    if (!GenPlace.TryPlaceThing(created[i], map.Center, map, ThingPlaceMode.Near))
+                    int count = created[i].stackCount;
+                    Thing placedThing;
+                    if (!GenPlace.TryPlaceThing(created[i], map.Center, map, ThingPlaceMode.Near, out placedThing))
                         throw new InvalidOperationException("Impossible de placer tous les objets sur la carte.");
+                    placedResults.Add(placedThing);
+                    placedCounts.Add(count);
                 }
                 return true;
             }
@@ -810,8 +816,20 @@ namespace RimWorldFrontiers.Sessions
                 for (int i = 0; i < created.Count; i++)
                 {
                     Thing thing = created[i];
-                    if (thing.Spawned) thing.DeSpawn(DestroyMode.Vanish);
-                    thing.Destroy(DestroyMode.Vanish);
+                    if (thing.Spawned)
+                    {
+                        thing.DeSpawn(DestroyMode.Vanish);
+                        thing.Destroy(DestroyMode.Vanish);
+                    }
+                    else if (i < placedResults.Count && placedResults[i] != null && placedResults[i].Spawned)
+                    {
+                        Thing mergedPiece = placedResults[i].SplitOff(placedCounts[i]);
+                        mergedPiece.Destroy(DestroyMode.Vanish);
+                    }
+                    else
+                    {
+                        thing.Destroy(DestroyMode.Vanish);
+                    }
                 }
                 return false;
             }
