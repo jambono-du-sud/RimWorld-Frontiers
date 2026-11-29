@@ -6,5 +6,7 @@
     <description>Héberger ou rejoindre une session multijoueur locale.</description>
     <tabWindowClass>RimWorldFrontiers.UI.MainTabWindow_Frontiers</tabWindowClass>
     <order>100</order>
+    <validWithoutMap>true</validWithoutMap>
+    <iconPath>UI/Buttons/MainButtons/IconFactions</iconPath>
   </MainButtonDef>
 </Defs>
