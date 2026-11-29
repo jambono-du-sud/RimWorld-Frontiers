@@ -1,0 +1,98 @@
+using System;
+using System.Threading.Tasks;
+using RimWorld;
+using RimWorldFrontiers.Sessions;
+using UnityEngine;
+using Verse;
+
+namespace RimWorldFrontiers.UI
+{
+    public sealed class MainTabWindow_Frontiers : MainTabWindow
+    {
+        private string playerName = "Player";
+        private string hostAddress = "127.0.0.1";
+        private string portText = "27855";
+        private string status = "Déconnecté";
+
+        public override Vector2 RequestedTabSize { get { return new Vector2(560f, 520f); } }
+
+        public override void DoWindowContents(Rect inRect)
+        {
+            FrontiersGameComponent session = Current.Game == null ? null : Current.Game.GetComponent<FrontiersGameComponent>();
+            if (session == null)
+            {
+                Widgets.Label(new Rect(0f, 0f, inRect.width, 40f), "RimWorld Frontiers : aucune partie chargée.");
+                return;
+            }
+
+            float y = 0f;
+            Widgets.Label(new Rect(0f, y, inRect.width, 34f), "RIMWORLD FRONTIERS - MULTIJOUEUR LAN");
+            y += 42f;
+            Widgets.Label(new Rect(0f, y, 100f, 28f), "Nom joueur");
+            playerName = Widgets.TextField(new Rect(110f, y, 250f, 28f), playerName);
+            y += 36f;
+            Widgets.Label(new Rect(0f, y, inRect.width, 28f), "Port :");
+            portText = Widgets.TextField(new Rect(110f, y, 100f, 28f), portText);
+            y += 42f;
+            if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Héberger cette partie"))
+            {
+                try
+                {
+                    int port = ParsePort();
+                    session.PlayerName = playerName;
+                    session.StartHosting(port);
+                    status = session.Status;
+                }
+                catch (Exception ex) { status = ex.Message; }
+            }
+            y += 46f;
+            Widgets.Label(new Rect(0f, y, 100f, 28f), "Adresse hôte");
+            hostAddress = Widgets.TextField(new Rect(110f, y, 250f, 28f), hostAddress);
+            y += 36f;
+            if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Rejoindre la partie"))
+            {
+                try
+                {
+                    session.PlayerName = playerName;
+                    int port = ParsePort();
+                    Task task = session.JoinHostAsync(hostAddress, port);
+                    task.ContinueWith(delegate(Task t)
+                    {
+                        if (t.IsFaulted) Log.Warning("[Frontiers] Connexion LAN échouée : " + t.Exception.GetBaseException().Message);
+                    });
+                    status = "Connexion en cours...";
+                }
+                catch (Exception ex) { status = ex.Message; }
+            }
+            y += 46f;
+            if (Widgets.ButtonText(new Rect(0f, y, 220f, 36f), "Se déconnecter"))
+            {
+                session.Disconnect();
+                status = session.Status;
+            }
+            y += 46f;
+            status = session.Status;
+            Widgets.Label(new Rect(0f, y, inRect.width, 28f), "État : " + status);
+            y += 36f;
+            Widgets.Label(new Rect(0f, y, inRect.width, 28f), "Colonies connues sur la session :");
+            y += 30f;
+            foreach (var colony in session.Colonies)
+            {
+                Widgets.Label(new Rect(12f, y, inRect.width - 12f, 24f),
+                    colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ")");
+                y += 24f;
+                if (y > inRect.height - 28f) break;
+            }
+            if (session.IsHost)
+                Widgets.Label(new Rect(0f, inRect.height - 26f, inRect.width, 24f), "IP locale à communiquer aux autres joueurs • Port " + session.Port);
+        }
+
+        private int ParsePort()
+        {
+            int value;
+            if (!int.TryParse(portText, out value) || value < 1 || value > 65535)
+                throw new ArgumentException("Le port doit être compris entre 1 et 65535.");
+            return value;
+        }
+    }
+}
