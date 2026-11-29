@@ -18,6 +18,7 @@ namespace RimWorldFrontiers.Networking
         [DataMember(Order = 6)] public string WorldSeed;
         [DataMember(Order = 7)] public long LastSeenUtcTicks;
         [DataMember(Order = 8)] public string WorldFingerprint;
+        [DataMember(Order = 9)] public int FreeColonists;
 
         public void ExposeData()
         {
@@ -29,6 +30,7 @@ namespace RimWorldFrontiers.Networking
             Scribe_Values.Look(ref WorldSeed, "worldSeed");
             Scribe_Values.Look(ref LastSeenUtcTicks, "lastSeenUtcTicks");
             Scribe_Values.Look(ref WorldFingerprint, "worldFingerprint");
+            Scribe_Values.Look(ref FreeColonists, "freeColonists");
         }
     }
 
