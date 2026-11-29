@@ -1,0 +1,53 @@
+name: Bug report
+description: Report a reproducible RimWorld Frontiers issue
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Mod version or commit SHA
+      placeholder: v0.1.0-beta.1 or commit hash
+    validations:
+      required: true
+  - type: input
+    id: rimworld
+    attributes:
+      label: RimWorld version
+      placeholder: "1.6.x"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including host/client role and which player performs each action.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Player.log excerpts
+      description: Include logs from host and client if multiplayer is involved. Remove personal data.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, DLC, active mods, load order, LAN/VPN details.
+    validations:
+      required: false
