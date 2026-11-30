@@ -554,10 +554,14 @@ namespace RimWorldFrontiers.Sessions
             }
             HostServer current=host;
             if(current==null) return;
-            try { SendHost(peerId,new LobbyPacket{Type="reject",Error=reason}); } catch { }
             Task.Run(async delegate
             {
-                try { await Task.Delay(750).ConfigureAwait(false); }
+                try
+                {
+                    string rejection=Encode(new LobbyPacket{Type="reject",Error=reason});
+                    await current.SendToAsync(peerId,rejection,CancellationToken.None).ConfigureAwait(false);
+                    await Task.Delay(250).ConfigureAwait(false);
+                }
                 catch { }
                 current.DisconnectPeer(peerId);
             });
