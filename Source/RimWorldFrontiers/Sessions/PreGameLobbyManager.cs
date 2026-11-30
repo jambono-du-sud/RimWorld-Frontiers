@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using RimWorldFrontiers.Networking;
 using UnityEngine;
+using Verse;
 
 namespace RimWorldFrontiers.Sessions
 {
@@ -126,7 +127,7 @@ namespace RimWorldFrontiers.Sessions
         private PreGameLobbyManager()
         {
             try { discovery = new LanLobbyDiscovery(); }
-            catch (Exception ex) { discoveryError = "Découverte LAN indisponible : " + ex.Message; }
+            catch (Exception ex) { discoveryError = "Découverte LAN indisponible : " + ex.Message; Log.Warning("[Frontiers] LAN discovery startup failed: " + ex); }
             playerId = ReadStringSetting(IdKey, "Frontiers.Lobby.PlayerId", "");
             token = ReadStringSetting(TokenKey, "Frontiers.Lobby.Token", "");
             playerName = ReadStringSetting(NameKey, "Frontiers.Lobby.Name", "Player");
@@ -234,11 +235,13 @@ namespace RimWorldFrontiers.Sessions
                 }
                 string json=Encode(new LobbyPacket { Type="hello", SessionId=sessionId, PlayerId=playerId, Token=token, PlayerName=Normalize(playerName) });
                 await next.SendAsync(json,lifetime.Token);
+                Log.Message("[Frontiers] Connexion TCP établie vers " + hostAddress + ":" + port + "; identification envoyée.");
             }
             catch(Exception ex)
             {
                 next.Dispose(); client=null; connecting=false;
                 error=ex is OperationCanceledException ? "Délai de connexion dépassé (8 secondes)." : ex.Message;
+                Log.Warning("[Frontiers] Join failed for " + hostAddress + ":" + port + ": " + ex);
                 throw;
             }
         }
@@ -353,6 +356,7 @@ namespace RimWorldFrontiers.Sessions
                     };
                     peerEvents[hm.PeerId] = attempt;
                     AddConnectionEvent(attempt);
+                    Log.Message("[Frontiers][Host] TCP peer #" + hm.PeerId + " from " + attempt.RemoteEndpoint + "; waiting for identity.");
                     continue;
                 }
                 if(hm.Disconnected)
@@ -472,6 +476,7 @@ namespace RimWorldFrontiers.Sessions
                         connection.Timestamp=DateTime.Now;
                         connection.Authenticated=true;
                     }
+                    Log.Message("[Frontiers][Host] Authenticated player " + m.PlayerName + " (" + ShortId(m.PlayerId) + ") from " + (connection==null?"unknown":connection.RemoteEndpoint) + ".");
                     SendHost(hm.PeerId,new LobbyPacket{Type="welcome",SessionId=sessionId,PlayerId=m.PlayerId,Token=StoredToken(m.PlayerId)});
                     BroadcastSnapshot();
                 }
@@ -487,12 +492,13 @@ namespace RimWorldFrontiers.Sessions
                 try
                 {
                     LobbyPacket p=Decode(payload);
-                    if(p.Type=="reject") { client.Dispose(); client=null; connecting=false; connected=false; error=string.IsNullOrEmpty(p.Error)?"Connexion refusée par l’hôte.":p.Error; }
+                    if(p.Type=="reject") { client.Dispose(); client=null; connecting=false; connected=false; error=string.IsNullOrEmpty(p.Error)?"Connexion refusée par l’hôte.":p.Error; Log.Warning("[Frontiers] Host rejected lobby join: " + error); }
                     else if(p.Type=="welcome")
                     {
                         sessionId=p.SessionId; playerId=p.PlayerId; token=p.Token;
                         PlayerPrefs.SetString(IdKey,playerId); PlayerPrefs.SetString(TokenKey,token); PlayerPrefs.Save();
                         connecting=false; connected=true;
+                        Log.Message("[Frontiers] Lobby handshake accepted. Session " + sessionId + ", player " + playerId + ".");
                         SendClient(new LobbyPacket{Type="profile",PlayerId=playerId,ColonyName=colonyName,Emblem=emblem,Color=colonyColor,Motto=motto});
                     }
                     else if(p.Type=="snapshot")
@@ -551,6 +557,7 @@ namespace RimWorldFrontiers.Sessions
                 attempt.Detail=reason;
                 attempt.Timestamp=DateTime.Now;
             }
+            Log.Warning("[Frontiers][Host] Rejected peer #" + peerId + ": " + reason);
             HostServer current=host;
             if(current==null) return;
             Task.Run(async delegate
