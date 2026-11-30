@@ -15,9 +15,9 @@ and all session traffic still use the TCP connection.
 
 For Windows Firewall, allow RimWorld (or the modded RimWorld process) to receive
 UDP multicast on port 27856 and TCP connections on the selected host port.
-Both game instances on one computer must use the same mod build. Each process
-uses a process-scoped player ID/token key because Unity PlayerPrefs are shared
-between RimWorld processes on the same machine.
+Both game instances on one computer must use the same mod build. Each running game process claims a stable named-mutex slot and uses separate
+PlayerPrefs keys for its identity, token, profile and saved lobby. The slot is
+reused after that process exits, so reconnect identity survives a game restart.
 
 ## Two instances on one PC
 
