@@ -2,7 +2,7 @@ name: Build and validate
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/caravan-arrival-trade-invitations ]
   pull_request:
     branches: [ main ]
 
