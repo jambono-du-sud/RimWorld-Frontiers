@@ -43,6 +43,18 @@ namespace RimWorldFrontiers.Sessions
         [DataMember(Order=9)] public bool Ready;
     }
 
+    public sealed class LobbyConnectionEvent
+    {
+        public int PeerId { get; internal set; }
+        public string RemoteEndpoint { get; internal set; }
+        public string PlayerName { get; internal set; }
+        public string PlayerId { get; internal set; }
+        public string State { get; internal set; }
+        public string Detail { get; internal set; }
+        public DateTime Timestamp { get; internal set; }
+        public bool Authenticated { get; internal set; }
+    }
+
     // Persistent process-level service: available before RimWorld creates a Game/World.
     public sealed class PreGameLobbyManager
     {
@@ -90,6 +102,8 @@ namespace RimWorldFrontiers.Sessions
         }
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
+        private readonly Dictionary<int,LobbyConnectionEvent> peerEvents = new Dictionary<int,LobbyConnectionEvent>();
+        private readonly List<LobbyConnectionEvent> connectionEvents = new List<LobbyConnectionEvent>();
         private readonly List<LobbyMember> members = new List<LobbyMember>();
         private HostServer host;
         private LanClient client;
@@ -156,6 +170,7 @@ namespace RimWorldFrontiers.Sessions
         public bool IsLocked { get { Pump(); return locked; } }
         public bool HasLockedManifest { get { return PlayerPrefs.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(PlayerPrefs.GetString(SessionKey, "")); } }
         public IList<LobbyMember> Members { get { Pump(); return members.AsReadOnly(); } }
+        public IList<LobbyConnectionEvent> ConnectionEvents { get { Pump(); return connectionEvents.AsReadOnly(); } }
         public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count<2) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected || !members[i].Ready) return false; return true; } }
         public int ConnectedPlayerCount { get { Pump(); int count=0; for(int i=0;i<members.Count;i++) if(members[i].Connected) count++; return count; } }
         public bool HasMinimumPlayers { get { Pump(); return members.Count>=2; } }
@@ -169,7 +184,7 @@ namespace RimWorldFrontiers.Sessions
             EnsureIdle();
             bool resume = HasLockedManifest && !string.IsNullOrEmpty(sessionId);
             if (!resume) { sessionId = Guid.NewGuid().ToString("N"); members.Clear(); locked=false; }
-            isHost=true; connected=true; error=null; peerPlayers.Clear();
+            isHost=true; connected=true; error=null; peerPlayers.Clear(); peerEvents.Clear(); connectionEvents.Clear();
             LobbyMember local = Find(playerId);
             if (local == null)
             {
@@ -263,7 +278,7 @@ namespace RimWorldFrontiers.Sessions
             if(host!=null) { host.Dispose(); host=null; }
             if(discovery!=null) discovery.StopHosting();
             if(client!=null) { client.Dispose(); client=null; }
-            peerPlayers.Clear(); members.Clear(); sessionId=null;
+            peerPlayers.Clear(); peerEvents.Clear(); connectionEvents.Clear(); members.Clear(); sessionId=null;
             connected=false; connecting=false; isHost=false; locked=false; error=null;
         }
         private void EnsureIdle() { if(connected || connecting) throw new InvalidOperationException("Quittez la session actuelle avant d'en rejoindre une autre."); }
@@ -314,44 +329,148 @@ namespace RimWorldFrontiers.Sessions
             HostMessage hm;
             while(host!=null && host.TryDequeue(out hm))
             {
-                if(hm.Connected) continue;
-                if(hm.Disconnected)
+                if(hm.Connected)
                 {
-                    string id;
-                    if(peerPlayers.TryGetValue(hm.PeerId,out id)) { peerPlayers.Remove(hm.PeerId); LobbyMember m=Find(id); if(m!=null) m.Connected=false; BroadcastSnapshot(); }
+                    LobbyConnectionEvent attempt = new LobbyConnectionEvent
+                    {
+                        PeerId = hm.PeerId,
+                        RemoteEndpoint = hm.RemoteAddress ?? "Adresse inconnue",
+                        State = "Identification en attente",
+                        Detail = "Connexion TCP établie ; attente du profil joueur.",
+                        Timestamp = DateTime.Now,
+                        Authenticated = false
+                    };
+                    peerEvents[hm.PeerId] = attempt;
+                    AddConnectionEvent(attempt);
                     continue;
                 }
+                if(hm.Disconnected)
+                {
+                    LobbyConnectionEvent attempt;
+                    if(peerEvents.TryGetValue(hm.PeerId, out attempt) && !attempt.Authenticated)
+                    {
+                        attempt.State = "Déconnecté avant identification";
+                        attempt.Detail = "Le client a fermé la connexion avant d'envoyer son identité.";
+                        attempt.Timestamp = DateTime.Now;
+                    }
+                    string id;
+                    if(peerPlayers.TryGetValue(hm.PeerId,out id))
+                    {
+                        peerPlayers.Remove(hm.PeerId);
+                        LobbyMember m=Find(id);
+                        if(m!=null) m.Connected=false;
+                        if(peerEvents.TryGetValue(hm.PeerId,out attempt))
+                        {
+                            attempt.State = "Déconnecté";
+                            attempt.Detail = "Le joueur a quitté la session.";
+                            attempt.Timestamp = DateTime.Now;
+                        }
+                        BroadcastSnapshot();
+                    }
+                    continue;
+                }
+
+                LobbyConnectionEvent connection;
+                peerEvents.TryGetValue(hm.PeerId, out connection);
                 try
                 {
                     LobbyPacket p=Decode(hm.Payload);
+                    if(p==null) { RejectPeer(hm.PeerId,connection,"Paquet vide ou illisible."); continue; }
                     if(p.Type=="profile" || p.Type=="ready")
                     {
-                        string knownId; if(!peerPlayers.TryGetValue(hm.PeerId,out knownId) || knownId!=p.PlayerId) continue;
-                        LobbyMember updated=Find(knownId); if(updated==null) continue;
-                        if(p.Type=="profile") { updated.ColonyName=NormalizeProfile(p.ColonyName,24,"Nom de colonie"); updated.Emblem=NormalizeProfile(p.Emblem,8,"Emblème"); updated.Color=NormalizeProfile(p.Color,16,"Couleur"); updated.Motto=NormalizeProfile(p.Motto,48,"Devise"); updated.Ready=false; }
+                        string knownId;
+                        if(!peerPlayers.TryGetValue(hm.PeerId,out knownId) || knownId!=p.PlayerId)
+                        {
+                            RejectPeer(hm.PeerId,connection,"Message reçu avant identification ou identifiant incohérent.");
+                            continue;
+                        }
+                        LobbyMember updated=Find(knownId);
+                        if(updated==null) { RejectPeer(hm.PeerId,connection,"Joueur introuvable dans le roster."); continue; }
+                        if(p.Type=="profile")
+                        {
+                            updated.ColonyName=NormalizeProfile(p.ColonyName,24,"Nom de colonie");
+                            updated.Emblem=NormalizeProfile(p.Emblem,8,"Emblème");
+                            updated.Color=NormalizeProfile(p.Color,16,"Couleur");
+                            updated.Motto=NormalizeProfile(p.Motto,48,"Devise");
+                            updated.Ready=false;
+                        }
                         else if(locked) updated.Ready=p.Ready;
                         PersistManifest(); BroadcastSnapshot(); continue;
                     }
-                    if(p.Type!="hello") continue;
-                    if(!string.IsNullOrEmpty(p.SessionId) && !string.Equals(p.SessionId,sessionId,StringComparison.Ordinal)) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Cette adresse héberge une autre session Frontiers."}); continue; }
+                    if(p.Type!="hello")
+                    {
+                        RejectPeer(hm.PeerId,connection,"Premier message attendu : hello.");
+                        continue;
+                    }
+                    if(string.IsNullOrWhiteSpace(p.PlayerId) || p.PlayerId.Length>64 ||
+                       string.IsNullOrWhiteSpace(p.PlayerName) || string.IsNullOrWhiteSpace(p.Token))
+                    {
+                        RejectPeer(hm.PeerId,connection,"Identité incomplète : nom, identifiant et jeton sont obligatoires.");
+                        continue;
+                    }
+                    if(!string.IsNullOrEmpty(p.SessionId) && !string.Equals(p.SessionId,sessionId,StringComparison.Ordinal))
+                    {
+                        RejectPeer(hm.PeerId,connection,"Cette adresse héberge une autre session Frontiers.");
+                        continue;
+                    }
+                    string alreadyConnectedPeer;
+                    if(peerPlayers.TryGetValue(hm.PeerId,out alreadyConnectedPeer))
+                    {
+                        RejectPeer(hm.PeerId,connection,"Cette connexion est déjà identifiée.");
+                        continue;
+                    }
+                    foreach(KeyValuePair<int,string> active in peerPlayers)
+                    {
+                        if(active.Value==p.PlayerId)
+                        {
+                            RejectPeer(hm.PeerId,connection,"Ce joueur est déjà connecté depuis une autre instance.");
+                            goto NextHostMessage;
+                        }
+                    }
+
                     LobbyMember m=Find(p.PlayerId);
                     if(m!=null)
                     {
-                        if(!string.Equals(StoredToken(m.PlayerId),p.Token,StringComparison.Ordinal)) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Jeton de reconnexion invalide."}); continue; }
+                        if(!string.Equals(StoredToken(m.PlayerId),p.Token,StringComparison.Ordinal))
+                        {
+                            RejectPeer(hm.PeerId,connection,"Jeton de reconnexion invalide.");
+                            continue;
+                        }
                     }
                     else
                     {
-                        if(locked) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Lobby verrouillé : seuls les joueurs d'origine peuvent revenir."}); continue; }
-                        if(string.IsNullOrWhiteSpace(p.PlayerId) || string.IsNullOrWhiteSpace(p.PlayerName)) continue;
+                        if(locked)
+                        {
+                            RejectPeer(hm.PeerId,connection,"Lobby verrouillé : seuls les joueurs d'origine peuvent revenir.");
+                            continue;
+                        }
                         m=new LobbyMember{PlayerId=p.PlayerId,PlayerName=Normalize(p.PlayerName),ColonyName="Nouvelle colonie",Emblem="[+]",Color="Bleu",Motto="Vers un nouvel horizon"};
-                        members.Add(m); StoreToken(m.PlayerId,p.Token);
+                        members.Add(m);
+                        StoreToken(m.PlayerId,p.Token);
                     }
-                    m.Connected=true; peerPlayers[hm.PeerId]=m.PlayerId;
+                    m.PlayerName=Normalize(p.PlayerName);
+                    m.Connected=true;
+                    peerPlayers[hm.PeerId]=m.PlayerId;
+                    if(connection!=null)
+                    {
+                        connection.PlayerName=m.PlayerName;
+                        connection.PlayerId=m.PlayerId;
+                        connection.State="Identifié";
+                        connection.Detail="Joueur authentifié : "+m.PlayerName+" ("+ShortId(m.PlayerId)+").";
+                        connection.Timestamp=DateTime.Now;
+                        connection.Authenticated=true;
+                    }
                     SendHost(hm.PeerId,new LobbyPacket{Type="welcome",SessionId=sessionId,PlayerId=m.PlayerId,Token=StoredToken(m.PlayerId)});
                     BroadcastSnapshot();
                 }
-                catch(Exception ex) { error=ex.Message; }
+                catch(Exception ex)
+                {
+                    RejectPeer(hm.PeerId,connection,"Erreur de protocole : "+ex.Message);
+                    error=ex.Message;
+                }
+                NextHostMessage:;
             }
+
             string payload;
             while(client!=null && client.TryDequeue(out payload))
             {
@@ -376,8 +495,58 @@ namespace RimWorldFrontiers.Sessions
                 }
                 catch(Exception ex) { error=ex.Message; }
             }
-            if(client!=null && client.HasDisconnected) { client.Dispose(); client=null; connecting=false; connected=false; error="Connexion à l'hôte perdue."; }
-            if (isHost) UpdateDiscoveryBeacon();
+            if(client!=null && client.HasDisconnected)
+            {
+                client.Dispose(); client=null; connecting=false; connected=false;
+                error="Connexion à l'hôte perdue.";
+            }
+
+            if(host!=null)
+            {
+                DateTime timeout=DateTime.Now.AddSeconds(-10);
+                foreach(KeyValuePair<int,LobbyConnectionEvent> entry in peerEvents)
+                {
+                    LobbyConnectionEvent attempt=entry.Value;
+                    if(!attempt.Authenticated && attempt.State=="Identification en attente" && attempt.Timestamp<timeout)
+                    {
+                        attempt.State="Identification expirée";
+                        attempt.Detail="Aucun message d'identification reçu en 10 secondes ; connexion fermée.";
+                        attempt.Timestamp=DateTime.Now;
+                        host.DisconnectPeer(entry.Key);
+                    }
+                }
+            }
+            if(isHost) UpdateDiscoveryBeacon();
+        }
+
+        private void AddConnectionEvent(LobbyConnectionEvent item)
+        {
+            connectionEvents.Insert(0,item);
+            while(connectionEvents.Count>12) connectionEvents.RemoveAt(connectionEvents.Count-1);
+        }
+
+        private static string ShortId(string id)
+        {
+            if(string.IsNullOrEmpty(id)) return "inconnu";
+            return id.Length<=8 ? id : id.Substring(0,8);
+        }
+
+        private void RejectPeer(int peerId, LobbyConnectionEvent attempt, string reason)
+        {
+            if(attempt!=null)
+            {
+                attempt.State="Refusé";
+                attempt.Detail=reason;
+                attempt.Timestamp=DateTime.Now;
+            }
+            try { SendHost(peerId,new LobbyPacket{Type="reject",Error=reason}); } catch { }
+            Task.Run(async delegate
+            {
+                try { await Task.Delay(750).ConfigureAwait(false); }
+                catch { }
+                HostServer current=host;
+                if(current!=null) current.DisconnectPeer(peerId);
+            });
         }
         private void UpdateDiscoveryBeacon()
         {
