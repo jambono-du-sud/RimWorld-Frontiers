@@ -4,5 +4,8 @@
   <modClass>RimWorldFrontiers.FrontiersMod</modClass>
   <author>RimWorld Frontiers contributors</author>
   <packageId>jambono.rimworld.frontiers</packageId>
+  <supportedVersions>
+    <li>1.6</li>
+  </supportedVersions>
   <description>LAN multiplayer with independent player colonies on one shared RimWorld planet. Early development build.</description>
 </ModMetaData>
