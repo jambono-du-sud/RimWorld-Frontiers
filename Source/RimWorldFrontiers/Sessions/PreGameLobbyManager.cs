@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -46,8 +47,11 @@ namespace RimWorldFrontiers.Sessions
     // Persistent process-level service: available before RimWorld creates a Game/World.
     public sealed class PreGameLobbyManager
     {
-        private const string IdKey = "Frontiers.Lobby.PlayerId";
-        private const string TokenKey = "Frontiers.Lobby.Token";
+        // Unity PlayerPrefs are shared by two RimWorld processes on the same PC.
+        // Scope identity/token keys to the process to prevent duplicate local players.
+        private static readonly string InstanceSuffix = Process.GetCurrentProcess().Id.ToString();
+        private static readonly string IdKey = "Frontiers.Lobby.PlayerId." + InstanceSuffix;
+        private static readonly string TokenKey = "Frontiers.Lobby.Token." + InstanceSuffix;
         private const string NameKey = "Frontiers.Lobby.Name";
         private const string SessionKey = "Frontiers.Lobby.Session";
         private const string RosterKey = "Frontiers.Lobby.Roster";
@@ -64,6 +68,8 @@ namespace RimWorldFrontiers.Sessions
         private readonly List<LobbyMember> members = new List<LobbyMember>();
         private HostServer host;
         private LanClient client;
+        private LanLobbyDiscovery discovery;
+        private string discoveryError;
         private string playerId;
         private string token;
         private string sessionId;
@@ -78,6 +84,8 @@ namespace RimWorldFrontiers.Sessions
         public static PreGameLobbyManager Instance { get; } = new PreGameLobbyManager();
         private PreGameLobbyManager()
         {
+            try { discovery = new LanLobbyDiscovery(); }
+            catch (Exception ex) { discoveryError = "Découverte LAN indisponible : " + ex.Message; }
             playerId = PlayerPrefs.GetString(IdKey, "");
             token = PlayerPrefs.GetString(TokenKey, "");
             playerName = PlayerPrefs.GetString(NameKey, "Player");
@@ -112,6 +120,11 @@ namespace RimWorldFrontiers.Sessions
         public int ReadyPlayerCount { get { Pump(); int count=0; for(int i=0;i<members.Count;i++) if(members[i].Ready) count++; return count; } }
         public int Port { get { return port; } set { if(value<1 || value>65535) throw new ArgumentOutOfRangeException(); port=value; } }
         public string SessionId { get { return sessionId ?? ""; } }
+        public IList<DiscoveredLobby> DiscoveredLobbies
+        {
+            get { return discovery == null ? (IList<DiscoveredLobby>)new List<DiscoveredLobby>().AsReadOnly() : discovery.GetLobbies(); }
+        }
+        public string DiscoveryError { get { return discoveryError; } }
         public bool IsHost { get { return isHost; } }
         public bool IsConnected { get { Pump(); return connected; } }
         public bool IsConnecting { get { return connecting; } }
@@ -145,13 +158,29 @@ namespace RimWorldFrontiers.Sessions
             ready=false; PlayerPrefs.SetInt(ReadyKey,0);
             PersistManifest();
             host = new HostServer(IPAddress.Any,port);
-            try { host.Start(); } catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
+            try
+            {
+                host.Start();
+                UpdateDiscoveryBeacon();
+            }
+            catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
         }
-        public async Task JoinSessionAsync()
+        public async Task JoinDiscoveredLobbyAsync(DiscoveredLobby lobby)
+        {
+            if (lobby == null) throw new ArgumentNullException(nameof(lobby));
+            if (string.IsNullOrWhiteSpace(lobby.Address) || lobby.Port < 1 || lobby.Port > 65535)
+                throw new ArgumentException("Les informations de cette session LAN sont invalides.");
+            hostAddress = lobby.Address;
+            port = lobby.Port;
+            sessionId = lobby.SessionId;
+            await JoinSessionAsync(lobby.SessionId);
+        }
+        public async Task JoinSessionAsync(string expectedSessionId = null)
         {
             EnsureIdle();
             if(string.IsNullOrWhiteSpace(hostAddress)) throw new ArgumentException("Adresse de l'hôte requise.");
             connecting=true; error=null;
+            if (!string.IsNullOrWhiteSpace(expectedSessionId)) sessionId = expectedSessionId;
             PlayerPrefs.SetString(AddressKey, hostAddress.Trim()); PlayerPrefs.SetInt(PortKey, port); PlayerPrefs.Save();
             LanClient next=new LanClient(); client=next;
             try
@@ -207,6 +236,7 @@ namespace RimWorldFrontiers.Sessions
         public void Disconnect()
         {
             if(host!=null) { host.Dispose(); host=null; }
+            if(discovery!=null) discovery.StopHosting();
             if(client!=null) { client.Dispose(); client=null; }
             peerPlayers.Clear(); members.Clear(); sessionId=null;
             connected=false; connecting=false; isHost=false; locked=false; error=null;
@@ -285,6 +315,12 @@ namespace RimWorldFrontiers.Sessions
                 catch(Exception ex) { error=ex.Message; }
             }
             if(client!=null && client.HasDisconnected) { client.Dispose(); client=null; connecting=false; connected=false; error="Connexion à l'hôte perdue."; }
+            if (isHost) UpdateDiscoveryBeacon();
+        }
+        private void UpdateDiscoveryBeacon()
+        {
+            if (discovery == null || !isHost || !connected) return;
+            discovery.UpdateHost(sessionId, Normalize(playerName), colonyName, port, members.Count, locked);
         }
         private void BroadcastSnapshot()
         {
