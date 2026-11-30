@@ -4,11 +4,13 @@
 
 | Area | Scenario | Expected result |
 |---|---|---|
-| Transport | Two clients connect at once | Host observes both peers |
+| Transport | Two clients connect at once | Host observes both peers and remote endpoints |
 | Transport | Client sends payload | Host receives exact UTF-8 payload |
 | Transport | Host sends private payload | Only selected client receives it |
 | Transport | Host broadcasts | Both clients receive the payload |
 | Transport | Client disconnects | Host observes the matching peer ID |
+| Transport | Host closes a selected peer | Only that peer is disconnected |
+| Discovery | Two local listeners | Second listener receives multicast lobby beacon |
 | Transport | Client reconnects | New connection is accepted |
 | Content | About and Defs XML | Every XML file parses |
 | Build | RimWorld 1.6 assembly | Assemblies/RimWorldFrontiers.dll exists |
@@ -21,7 +23,7 @@ versions. Keep the player logs from both processes.
 
 | ID | Scenario | Expected result | Status |
 |---|---|---|---|
-| GAME-01 | Host creates a session; second player joins | Both show the same session and roster | Not tested |
+| GAME-01 | Host creates a session; second player joins | Both show the same session and roster; host monitor shows TCP accept then authenticated player identity | Not tested |
 | GAME-02 | Different world seed or mod load order | Host rejects incompatible client with a useful message | Not tested |
 | GAME-03 | Save and reload with both players | Player IDs, colony identities and session state recover | Not tested |
 | GAME-04 | Client disconnects unexpectedly | Session pauses and remaining player sees wait/leave prompt | Not tested |
