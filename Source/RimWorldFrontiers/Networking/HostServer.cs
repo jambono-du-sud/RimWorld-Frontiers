@@ -104,6 +104,7 @@ namespace RimWorldFrontiers.Networking
                 }
             }
             catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             catch (IOException) { }
             catch (SocketException) { }
             finally
