@@ -36,6 +36,14 @@ namespace RimWorldFrontiers.Networking
 
         public bool TryDequeue(out HostMessage message) { return incoming.TryDequeue(out message); }
 
+        public bool DisconnectPeer(int peerId)
+        {
+            PeerConnection peer;
+            if (!clients.TryGetValue(peerId, out peer)) return false;
+            peer.Close();
+            return true;
+        }
+
         public async Task SendToAsync(int peerId, string payload, CancellationToken token)
         {
             PeerConnection peer;
@@ -75,7 +83,7 @@ namespace RimWorldFrontiers.Networking
                     PeerConnection peer = new PeerConnection(client);
                     if (!clients.TryAdd(peerId, peer)) { peer.Close(); continue; }
                     _ = Task.Run(() => ReceiveLoopAsync(peerId, peer));
-                    incoming.Enqueue(new HostMessage(peerId, null, true));
+                    incoming.Enqueue(new HostMessage(peerId, null, true, false, ((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString()));
                     client = null;
                 }
                 catch (ObjectDisposedException) { break; }
@@ -92,7 +100,7 @@ namespace RimWorldFrontiers.Networking
                 while (!shutdown.IsCancellationRequested)
                 {
                     string payload = await PacketFraming.ReadAsync(stream, shutdown.Token).ConfigureAwait(false);
-                    incoming.Enqueue(new HostMessage(peerId, payload, false));
+                    incoming.Enqueue(new HostMessage(peerId, payload, false, false, null));
                 }
             }
             catch (OperationCanceledException) { }
@@ -103,7 +111,7 @@ namespace RimWorldFrontiers.Networking
                 PeerConnection ignored;
                 clients.TryRemove(peerId, out ignored);
                 peer.Close();
-                incoming.Enqueue(new HostMessage(peerId, null, false, true));
+                incoming.Enqueue(new HostMessage(peerId, null, false, true, null));
             }
         }
 
@@ -141,13 +149,15 @@ namespace RimWorldFrontiers.Networking
         public string Payload { get; private set; }
         public bool Connected { get; private set; }
         public bool Disconnected { get; private set; }
+        public string RemoteAddress { get; private set; }
 
-        public HostMessage(int peerId, string payload, bool connected, bool disconnected = false)
+        public HostMessage(int peerId, string payload, bool connected, bool disconnected = false, string remoteAddress = null)
         {
             PeerId = peerId;
             Payload = payload;
             Connected = connected;
             Disconnected = disconnected;
+            RemoteAddress = remoteAddress;
         }
     }
 }
