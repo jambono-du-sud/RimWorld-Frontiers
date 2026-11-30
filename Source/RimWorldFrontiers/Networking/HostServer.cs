@@ -83,7 +83,7 @@ namespace RimWorldFrontiers.Networking
                     PeerConnection peer = new PeerConnection(client);
                     if (!clients.TryAdd(peerId, peer)) { peer.Close(); continue; }
                     _ = Task.Run(() => ReceiveLoopAsync(peerId, peer));
-                    incoming.Enqueue(new HostMessage(peerId, null, true, false, ((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString()));
+                    incoming.Enqueue(new HostMessage(peerId, null, true, false, client.Client.RemoteEndPoint.ToString()));
                     client = null;
                 }
                 catch (ObjectDisposedException) { break; }
