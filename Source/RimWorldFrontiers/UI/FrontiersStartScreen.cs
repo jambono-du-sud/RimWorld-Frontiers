@@ -54,6 +54,7 @@ namespace RimWorldFrontiers
         private bool profileInitialized;
         private Vector2 scroll;
         private Vector2 lobbyScroll;
+        private Vector2 connectionScroll;
         public Dialog_FrontiersLobby()
         {
             forcePause=true; doCloseX=true; absorbInputAroundWindow=true; closeOnClickedOutside=false; draggable=true; layer=WindowLayer.Dialog;
@@ -66,7 +67,7 @@ namespace RimWorldFrontiers
             motto=PreGameLobbyManager.Instance.Motto;
             profileInitialized=true;
         }
-        public override Vector2 InitialSize { get { return new Vector2(700f,760f); } }
+        public override Vector2 InitialSize { get { return new Vector2(700f,820f); } }
         public override void DoWindowContents(Rect rect)
         {
             PreGameLobbyManager l=PreGameLobbyManager.Instance; l.Pump();
@@ -142,9 +143,28 @@ namespace RimWorldFrontiers
                 if(Widgets.ButtonText(new Rect(360,y,100,26),colonyColor)) { string[] colors={"Bleu","Rouge","Vert","Or","Violet","Blanc"}; int ix=Array.IndexOf(colors,colonyColor); colonyColor=colors[(ix+1+colors.Length)%colors.Length]; }
                 if(Widgets.ButtonText(new Rect(470,y,150,26),"Appliquer identité")) { try { l.SetColonyProfile(colonyName,emblem,colonyColor,motto); feedback="Identité de colonie diffusée au groupe."; } catch(Exception ex) { feedback=ex.Message; } }
                 y+=34;
+                if(l.IsHost)
+                {
+                    Widgets.Label(new Rect(0,y,rect.width,24),"SUPERVISION HÔTE — CONNEXIONS EN DIRECT"); y+=25;
+                    IList<LobbyConnectionEvent> events=l.ConnectionEvents;
+                    Rect eventArea=new Rect(0,y,rect.width,112);
+                    Rect eventView=new Rect(0,0,eventArea.width-16,Math.Max(112,events.Count*28));
+                    Widgets.BeginScrollView(eventArea,ref connectionScroll,eventView);
+                    float eventY=0f;
+                    foreach(LobbyConnectionEvent ev in events)
+                    {
+                        string identity=string.IsNullOrEmpty(ev.PlayerName) ? "Identité inconnue" : ev.PlayerName+" ["+(string.IsNullOrEmpty(ev.PlayerId)?"?":ev.PlayerId.Substring(0,Math.Min(8,ev.PlayerId.Length)))+"]";
+                        Widgets.Label(new Rect(6,eventY,eventView.width-12,26),
+                            ev.Timestamp.ToString("HH:mm:ss")+"  "+ev.State+"  •  "+ev.RemoteEndpoint+"  •  "+identity+"  —  "+ev.Detail);
+                        eventY+=28;
+                    }
+                    Widgets.EndScrollView();
+                    if(events.Count==0) Widgets.Label(new Rect(8,y+28,rect.width-16,24),"Aucune tentative pour le moment. Le serveur écoute sur le port TCP "+l.Port+".");
+                    y+=118;
+                }
                 Widgets.Label(new Rect(0,y,rect.width,24),"Équipe : "+l.ConnectedPlayerCount+" connecté(s) / 2 joueurs minimum"); y+=30;
-                Rect area=new Rect(0,y,rect.width,190);
-                Rect view=new Rect(0,0,area.width-16,Math.Max(190,l.Members.Count*62));
+                Rect area=new Rect(0,y,rect.width,145);
+                Rect view=new Rect(0,0,area.width-16,Math.Max(145,l.Members.Count*62));
                 Widgets.BeginScrollView(area,ref scroll,view);
                 float row=0;
                 foreach(LobbyMember m in l.Members)
@@ -153,7 +173,7 @@ namespace RimWorldFrontiers
                     Widgets.Label(new Rect(18,row,view.width-26,22),(m.Emblem??"[+]")+" "+(m.ColonyName??"Nouvelle colonie")+" • "+(m.Color??"Bleu")); row+=20;
                     Widgets.Label(new Rect(28,row,view.width-36,20),"« "+(m.Motto??"")+" »"); row+=20;
                 }
-                Widgets.EndScrollView(); y+=200;
+                Widgets.EndScrollView(); y+=155;
                 if(l.IsHost && !l.IsLocked && l.HasMinimumPlayers && Widgets.ButtonText(new Rect(0,y,250,36),"Verrouiller l'équipe"))
                 {
                     try { l.LockRoster(); feedback="Roster figé. Les nouveaux joueurs ne pourront plus rejoindre ce monde."; }
