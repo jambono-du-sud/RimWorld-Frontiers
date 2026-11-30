@@ -478,7 +478,6 @@ namespace RimWorldFrontiers.Sessions
                 catch(Exception ex)
                 {
                     RejectPeer(hm.PeerId,connection,"Erreur de protocole : "+ex.Message);
-                    error=ex.Message;
                 }
             }
 
