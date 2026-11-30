@@ -26,7 +26,7 @@ This branch adds a pre-game Multiplayer entry point and LAN lobby manager (avail
 
 The start screen now exposes a Frontiers Multiplayer window. The host can create a LAN lobby, clients can join by address and port, and the host can freeze the participant roster. Player IDs, reconnect tokens and the locked participant manifest are stored locally so an original participant can reconnect after a disconnect or application restart. The native page progression is blocked while a locked manifest is offline or incomplete. Once frozen, new identities are rejected.
 
-This is an initial lobby foundation, not a finished world browser: it currently manages one live lobby at a time and does not yet discover LAN sessions automatically, catalogue multiple world saves, transfer a host-generated world file, or persist a complete lobby/world manifest across application restarts. Two-client in-game testing remains required.
+The lobby now advertises active sessions using IPv4 multicast and displays a live LAN session list. A client can join a discovered session directly without manually entering its address. Discovery uses UDP multicast 239.255.42.99:27856; gameplay remains on the host-selected TCP port (default 27855). Each running RimWorld process claims a stable local instance slot so two game instances on the same PC receive separate player identities and separate saved lobby preferences. The browser currently lists live lobbies only; it does not catalogue offline world saves or transfer a host-generated world file. Two-client in-game testing remains required.
 
 ## World compatibility
 Each participant must currently load their own local copy of the same world. The host rejects colony-presence updates unless a SHA-256 fingerprint matches across the world seed, tile count, planet coverage, rainfall, temperature, population, landmark density, initial map size, pollution, world faction selection, scenario parts/settings, and active mod/DLC package IDs, versions and load order. This is a strict compatibility gate, not a world transfer mechanism: the host does not yet generate or distribute the planet itself.
@@ -38,7 +38,7 @@ Each participant must currently load their own local copy of the same world. The
 4. Reconcile prisoner ownership, pawn serialization and capture/release between player saves.
 5. Complete host recovery and run integration tests with two real RimWorld 1.6 clients on a LAN.
 
-See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md and Docs/LAN-ARCHITECTURE.md.
+See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md, Docs/LAN-ARCHITECTURE.md and Docs/LAN-DISCOVERY.md.
 
 
 ## Builds and releases
