@@ -73,7 +73,7 @@ namespace RimWorldFrontiers.Sessions
             {
                 for (int i = 0; i < 16; i++)
                 {
-                    Mutex candidate = new Mutex(false, @"Local\\RimWorldFrontiers.InstanceSlot." + i);
+                    Mutex candidate = new Mutex(false, @"Local\RimWorldFrontiers.InstanceSlot." + i);
                     bool acquired = false;
                     try { acquired = candidate.WaitOne(0); }
                     catch (AbandonedMutexException) { acquired = true; }
