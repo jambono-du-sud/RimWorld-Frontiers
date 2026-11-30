@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using RimWorldFrontiers.Networking;
+using RimWorld.Planet;
 using RimWorld;
 using RimWorldFrontiers.Sessions;
 using UnityEngine;
@@ -100,17 +101,22 @@ namespace RimWorldFrontiers.UI
                 if (colony.PlayerId == null || colony.PlayerId == session.LocalPlayerId) continue;
                 Widgets.Label(new Rect(12f, y, 250f, 24f),
                     colony.PlayerName + " — " + colony.ColonyName + " (tuile " + colony.Tile + ", " + colony.FreeColonists + " colons)");
-                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Commerce"))
+                if (colony.PlayerId != null && Widgets.ButtonText(new Rect(270f, y, 110f, 24f), "Cadeau"))
                 {
-                    try { session.RequestTrade(colony.PlayerId, actionDetails); }
+                    try { Find.WindowStack.Add(new Dialog_FrontiersGift(session, colony.PlayerId, colony.PlayerName)); }
                     catch (Exception ex) { status = ex.Message; }
                 }
-                if (Widgets.ButtonText(new Rect(385f, y, 90f, 24f), "Raid"))
+                if (Widgets.ButtonText(new Rect(385f, y, 110f, 24f), "Commerce"))
                 {
-                    try { session.RequestAction(colony.PlayerId, "raid_declare", actionDetails); }
-                    catch (Exception ex) { status = ex.Message; }
+                    status = "Le commerce négocié à deux côtés sera ajouté après les caravanes. Le bouton Cadeau permet déjà un transfert sécurisé.";
                 }
                 y += 26f;
+                if (Widgets.ButtonText(new Rect(270f, y, 220f, 24f), "Envoyer une caravane"))
+                {
+                    try { Find.WindowStack.Add(new Dialog_FrontiersSendCaravan(session, colony.PlayerId, colony.PlayerName)); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
+                y += 28f;
                 if (Widgets.ButtonText(new Rect(270f, y, 110f, 22f), "Diplomatie"))
                 {
                     try { session.RequestAction(colony.PlayerId, "diplomacy", actionDetails); }
@@ -121,15 +127,30 @@ namespace RimWorldFrontiers.UI
                     try { session.RequestAction(colony.PlayerId, "prisoner_transfer", actionDetails); }
                     catch (Exception ex) { status = ex.Message; }
                 }
+                y += 26f;
+                if (Widgets.ButtonText(new Rect(270f, y, 160f, 22f), "Demander de l'aide"))
+                {
+                    try { session.RequestAction(colony.PlayerId, "aid_request", string.IsNullOrWhiteSpace(actionDetails) ? "Demande de renforts" : actionDetails); }
+                    catch (Exception ex) { status = ex.Message; }
+                }
                 y += 28f;
                 if (y > inRect.height - 110f) break;
+            }
+            Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Caravanes des autres joueurs :");
+            y += 26f;
+            foreach (FrontiersCaravanPresence caravan in session.RemoteCaravans)
+            {
+                string state = caravan.Arrived ? "ARRIVÉE" : (caravan.Moving ? "en route" : "à l'arrêt");
+                Widgets.Label(new Rect(12f, y, inRect.width - 24f, 24f), caravan.CaravanLabel + " — " + caravan.OwnerName + " → " + caravan.TargetColonyName + " : " + state + " (" + caravan.PawnCount + " pions)");
+                y += 24f;
+                if (y > inRect.height - 60f) break;
             }
             Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Demandes reçues :");
             y += 26f;
             List<ActionRequest> requests = new List<ActionRequest>(session.IncomingActions);
             foreach (ActionRequest request in requests)
             {
-                Widgets.Label(new Rect(12f, y, 250f, 24f), request.Kind + " • " + (request.RequestId ?? string.Empty).Substring(0, Math.Min(8, (request.RequestId ?? string.Empty).Length)));
+                Widgets.Label(new Rect(12f, y, 250f, 24f), (request.Kind == "gift_offer" ? "Cadeau reçu" : request.Kind) + " • " + (request.RequestId ?? string.Empty).Substring(0, Math.Min(8, (request.RequestId ?? string.Empty).Length)));
                 if (Widgets.ButtonText(new Rect(270f, y, 90f, 24f), "Accepter"))
                     session.RespondToAction(request.RequestId, true);
                 if (Widgets.ButtonText(new Rect(365f, y, 90f, 24f), "Refuser"))

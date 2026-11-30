@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using RimWorld.Planet;
 using RimWorld;
 using RimWorldFrontiers.Networking;
+using RimWorldFrontiers.UI;
 using Verse;
 
 namespace RimWorldFrontiers.Sessions
@@ -23,6 +24,10 @@ namespace RimWorldFrontiers.Sessions
         private List<TradeTransferRecord> tradeTransfers = new List<TradeTransferRecord>();
         private List<string> completedInboundTradeIds = new List<string>();
         private List<ColonyPresence> colonies = new List<ColonyPresence>();
+        private List<FrontiersCaravanPresence> remoteCaravans = new List<FrontiersCaravanPresence>();
+        private List<LocalCaravanRoute> localCaravanRoutes = new List<LocalCaravanRoute>();
+        private List<string> sentCaravanInvitations = new List<string>();
+        private readonly HashSet<string> shownCaravanInvitationIds = new HashSet<string>();
         private List<RemotePlayerRecord> remotePlayers = new List<RemotePlayerRecord>();
         private readonly HashSet<string> knownPlayers = new HashSet<string>();
         private List<SessionPlayerSaveData> savedPlayers = new List<SessionPlayerSaveData>();
@@ -42,6 +47,20 @@ namespace RimWorldFrontiers.Sessions
         private bool worldCompatible = true;
         private long snapshotRevision;
         private int lastPresenceTick = -600;
+        private bool sessionPaused, pauseDialogOpen, waitingForReconnect, endSessionPending;
+        private string disconnectedPlayerName = string.Empty;
+        private long pauseDeadlineUtcTicks, endSessionDeadlineUtcTicks, nextReconnectAttemptUtcTicks;
+        public bool IsSessionPaused { get { return sessionPaused; } }
+        public bool IsWaitingForReconnect { get { return waitingForReconnect; } }
+        public string DisconnectedPlayerName { get { return disconnectedPlayerName; } }
+        public int PauseRemainingSeconds
+        {
+            get {
+                if (!sessionPaused) return 0;
+                long remaining = pauseDeadlineUtcTicks - DateTime.UtcNow.Ticks;
+                return remaining <= 0 ? 0 : (int)Math.Ceiling(TimeSpan.FromTicks(remaining).TotalSeconds);
+            }
+        }
 
         public FrontiersGameComponent(Game game) : base()
         {
@@ -57,12 +76,15 @@ namespace RimWorldFrontiers.Sessions
         {
             get
             {
+                if (sessionPaused) return "Session en pause — " + disconnectedPlayerName + " déconnecté (" + PauseRemainingSeconds + " s)";
                 if (connecting) return "Connexion en cours...";
                 if (connected) return isHost ? "Hôte LAN actif" : "Connecté à " + hostAddress;
                 return "Déconnecté";
             }
         }
         public IList<ColonyPresence> Colonies { get { return colonies.AsReadOnly(); } }
+        public IList<FrontiersCaravanPresence> RemoteCaravans { get { return remoteCaravans.AsReadOnly(); } }
+        public IList<Caravan> LocalCaravans { get { return Find.WorldObjects == null ? (IList<Caravan>)new List<Caravan>() : Find.WorldObjects.Caravans; } }
         public IList<ActionRequest> IncomingActions { get { return incomingActions.AsReadOnly(); } }
         public int Port { get { return port; } }
         public string PlayerName { get { return playerName; } set { playerName = NormalizeName(value); } }
@@ -94,6 +116,7 @@ namespace RimWorldFrontiers.Sessions
             connected = true;
             worldCompatible = true;
             RefreshLocalColony();
+            if (savedPlayers.Count > 0) BeginSessionPause("Reconnexion des joueurs", false);
             Log.Message("[Frontiers] Hôte LAN démarré sur le port " + port + ".");
         }
 
@@ -148,6 +171,7 @@ namespace RimWorldFrontiers.Sessions
             isHost = false;
             registry = null;
             knownPlayers.Clear();
+            sessionPaused = false; pauseDialogOpen = false; waitingForReconnect = false; endSessionPending = false;
             Log.Message("[Frontiers] Déconnecté de la session LAN.");
         }
 
@@ -157,27 +181,188 @@ namespace RimWorldFrontiers.Sessions
             SyncWorldMarkers();
         }
 
-        public override void GameComponentTick()
+        public override void GameComponentUpdate()
         {
-            base.GameComponentTick();
+            base.GameComponentUpdate();
+            // Network queues are deliberately pumped from Update as well as Tick:
+            // a force-paused RimWorld simulation must still accept reconnect handshakes.
             if (host != null) DrainHostMessages();
             if (client != null)
             {
                 DrainClientMessages();
                 if (client != null && client.HasDisconnected)
                 {
+                    client.Dispose();
+                    client = null;
                     connected = false;
                     connecting = false;
+                    if (!sessionPaused) BeginLocalPause("Hôte");
+                }
+            }
+            if (sessionPaused && !isHost && !connected && !connecting && DateTime.UtcNow.Ticks >= nextReconnectAttemptUtcTicks)
+            {
+                nextReconnectAttemptUtcTicks = DateTime.UtcNow.AddSeconds(3).Ticks;
+                Task retry = JoinHostAsync(hostAddress, port);
+                retry.ContinueWith(delegate(Task t)
+                {
+                    if (t.IsFaulted) Log.Warning("[Frontiers] Reconnexion automatique en attente : " + t.Exception.GetBaseException().Message);
+                });
+            }
+            if (sessionPaused)
+            {
+                if (!pauseDialogOpen && Current.Game == game)
+                {
+                    Find.WindowStack.Add(new Dialog_FrontiersSessionPaused(this));
+                    pauseDialogOpen = true;
+                }
+                PumpPauseTimer();
+            }
+            ShowPendingCaravanInvitation();
+            if (endSessionPending && DateTime.UtcNow.Ticks >= endSessionDeadlineUtcTicks)
+            {
+                endSessionPending = false;
+                Disconnect();
+            }
+        }
+
+        public override void GameComponentTick()
+        {
+            base.GameComponentTick();
+            UpdateLocalCaravanRoutes();
+            if (host != null) DrainHostMessages();
+            if (client != null)
+            {
+                DrainClientMessages();
+                if (client != null && client.HasDisconnected)
+                {
+                    client.Dispose();
+                    client = null;
+                    connected = false;
+                    connecting = false;
+                    BeginLocalPause("Hôte");
                     Log.Warning("[Frontiers] La connexion à l'hôte LAN a été interrompue.");
                 }
             }
-            if (connected && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
+            if (connected && !sessionPaused && Find.TickManager != null && Find.TickManager.TicksGame - lastPresenceTick >= 600)
             {
                 lastPresenceTick = Find.TickManager.TicksGame;
                 RefreshLocalColony();
                 if (isHost) PublishSnapshot();
                 else SendClientPresence();
             }
+        }
+
+
+        private void BeginSessionPause(string player, bool broadcast)
+        {
+            if (!sessionPaused)
+            {
+                sessionPaused = true;
+                disconnectedPlayerName = string.IsNullOrEmpty(player) ? "Un joueur" : player;
+                pauseDeadlineUtcTicks = DateTime.UtcNow.AddMinutes(5).Ticks;
+                waitingForReconnect = false;
+                Log.Warning("[Frontiers] Session en pause : " + disconnectedPlayerName + " est déconnecté. Délai : 5 minutes.");
+            }
+            else if (!string.IsNullOrEmpty(player) && disconnectedPlayerName.IndexOf(player, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                disconnectedPlayerName += ", " + player;
+                Log.Warning("[Frontiers] Déconnexion supplémentaire pendant la pause : " + player + ".");
+            }
+            if (Find.TickManager != null) Find.TickManager.Pause();
+            if (broadcast) BroadcastPauseState();
+        }
+
+        private void BeginLocalPause(string player)
+        {
+            if (sessionPaused) return;
+            BeginSessionPause(player, false);
+        }
+
+        private void ApplyRemotePause(SessionPausePayload pause)
+        {
+            if (pause == null) return;
+            sessionPaused = true;
+            disconnectedPlayerName = string.IsNullOrEmpty(pause.PlayerName) ? "Un joueur" : pause.PlayerName;
+            pauseDeadlineUtcTicks = DateTime.UtcNow.AddSeconds(Math.Max(0, Math.Min(300, pause.RemainingSeconds))).Ticks;
+            waitingForReconnect = false;
+            if (Find.TickManager != null) Find.TickManager.Pause();
+        }
+
+        private void BroadcastPauseState()
+        {
+            if (!isHost || host == null || registry == null) return;
+            SessionPausePayload state = new SessionPausePayload { PlayerName = disconnectedPlayerName, RemainingSeconds = PauseRemainingSeconds };
+            ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_paused", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(state) };
+            foreach (SessionPlayer player in registry.GetConnectedPlayers())
+            {
+                int peerId;
+                if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+            }
+        }
+
+        private void SendPauseStateTo(int peerId)
+        {
+            if (!sessionPaused) return;
+            SessionPausePayload state = new SessionPausePayload { PlayerName = disconnectedPlayerName, RemainingSeconds = PauseRemainingSeconds };
+            SendHostMessage(peerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_paused", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(state) });
+        }
+
+        private void ResumeSession()
+        {
+            if (!sessionPaused) return;
+            ClearSessionPause();
+            if (isHost && host != null)
+            {
+                ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_resumed", MessageId = Guid.NewGuid().ToString("N") };
+                foreach (SessionPlayer player in registry.GetConnectedPlayers())
+                {
+                    int peerId;
+                    if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+                }
+                PublishSnapshot();
+            }
+            Log.Message("[Frontiers] Tous les joueurs sont reconnectés. La session reprend.");
+        }
+
+        private void ClearSessionPause()
+        {
+            sessionPaused = false; pauseDeadlineUtcTicks = 0; waitingForReconnect = false;
+            disconnectedPlayerName = string.Empty; pauseDialogOpen = false;
+            if (Find.TickManager != null) Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+        }
+
+        public void SetWaitingForReconnect() { waitingForReconnect = true; }
+
+        public void LeaveDuringPause()
+        {
+            ClearSessionPause();
+            SaveReconnectGame();
+            Disconnect();
+        }
+
+        private void PumpPauseTimer()
+        {
+            if (!sessionPaused || PauseRemainingSeconds > 0 || endSessionPending) return;
+            ClearSessionPause();
+            SaveReconnectGame();
+            if (isHost && host != null)
+            {
+                ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "session_ending", MessageId = Guid.NewGuid().ToString("N") };
+                foreach (SessionPlayer player in registry.GetConnectedPlayers())
+                {
+                    int peerId;
+                    if (registry.TryGetPeerId(player.PlayerId.ToString("N"), out peerId)) SendHostMessage(peerId, packet);
+                }
+                endSessionPending = true;
+                endSessionDeadlineUtcTicks = DateTime.UtcNow.AddMilliseconds(500).Ticks;
+            }
+            else Disconnect();
+        }
+
+        private void SaveReconnectGame()
+        {
+            try { if (Current.Game != null) GameDataSaveLoader.SaveGame("Frontiers-Reconnect"); }
+            catch (Exception ex) { Log.Warning("[Frontiers] Sauvegarde automatique impossible : " + ex.Message); }
         }
 
         private void DrainHostMessages()
@@ -190,7 +375,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     SessionPlayer disconnectedPlayer = registry.GetPlayerForPeer(message.PeerId);
                     registry.OnPeerDisconnected(message.PeerId);
-                    RemovePeerPresence(disconnectedPlayer);
+                    if (disconnectedPlayer != null) BeginSessionPause(disconnectedPlayer.Name, true);
                     continue;
                 }
                 try
@@ -220,6 +405,8 @@ namespace RimWorldFrontiers.Sessions
                                     SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = "Session", JsonData = SessionPayloadCodec.Serialize(pendingForPlayer[i]) });
                                 RedeliverTradeTransfersTo(acceptedPlayer.PlayerId.ToString("N"));
                             }
+                            if (sessionPaused && registry.AreAllPlayersConnected()) ResumeSession();
+                            else if (sessionPaused) SendPauseStateTo(message.PeerId);
                             PublishSnapshot();
                         }
                     }
@@ -231,6 +418,18 @@ namespace RimWorldFrontiers.Sessions
                         {
                             presence.PlayerId = peer.PlayerId.ToString("N");
                             presence.PlayerName = peer.Name;
+                            if (presence.Caravans == null) presence.Caravans = new List<FrontiersCaravanPresence>();
+                            for (int ci = presence.Caravans.Count - 1; ci >= 0; ci--)
+                            {
+                                FrontiersCaravanPresence cp = presence.Caravans[ci];
+                                ColonyPresence targetPresence = cp == null ? null : colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == cp.TargetPlayerId; });
+                                if (cp == null || string.IsNullOrEmpty(cp.CaravanId) || targetPresence == null || targetPresence.PlayerId == peer.PlayerId.ToString("N"))
+                                { presence.Caravans.RemoveAt(ci); continue; }
+                                cp.OwnerPlayerId = peer.PlayerId.ToString("N");
+                                cp.OwnerName = peer.Name;
+                                cp.TargetTile = targetPresence.Tile;
+                                cp.TargetColonyName = targetPresence.ColonyName;
+                            }
                             if (presence.WorldSeed != worldSeed || presence.MapTileCount != worldTileCount || presence.WorldFingerprint != worldFingerprint || presence.Tile < 0 || presence.Tile >= worldTileCount)
                             {
                                 SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "world_mismatch", MessageId = Guid.NewGuid().ToString("N"), Error = "Le monde, le scénario, les DLC ou la liste/ordre des mods ne correspondent pas à l'hôte. Recréez la partie avec la configuration exacte." });
@@ -238,6 +437,7 @@ namespace RimWorldFrontiers.Sessions
                             }
                             UpsertColony(presence);
                             SyncWorldMarkers();
+                            SyncRemoteCaravanMarkers();
                             PublishSnapshot();
                         }
                     }
@@ -265,9 +465,13 @@ namespace RimWorldFrontiers.Sessions
                                 SendHostMessage(actorPeer, resultPacket);
                             else if (actorId == playerId)
                                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == request.RequestId; });
-                            if (originalRequest != null && originalRequest.Kind == "trade_offer" && response.Accepted)
+                            if (originalRequest != null && originalRequest.Kind == "caravan_invite" && response.Accepted)
+                                OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
+                            else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && response.Accepted)
                                 BeginTradeTransfer(originalRequest, actorId, targetId);
-                            else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                            else if (originalRequest != null && originalRequest.Kind == "caravan_invite" && !response.Accepted)
+                                NotifyCaravanInvitationRefused(originalRequest, actorId);
+                            else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                                 RollbackLocalTrade(request.RequestId);
                         }
                         else
@@ -279,7 +483,7 @@ namespace RimWorldFrontiers.Sessions
                                 continue;
                             }
                             string validationReason;
-                            if (request.Kind == "trade_offer" && !ValidateTradeOffer(request.Payload, out validationReason))
+                            if ((request.Kind == "trade_offer" || request.Kind == "gift_offer") && !ValidateTradeOffer(request.Payload, out validationReason))
                             {
                                 ActionResult invalidTrade = new ActionResult { RequestId = request.RequestId, Accepted = false, State = "rejected", Reason = validationReason };
                                 SendHostMessage(message.PeerId, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(invalidTrade) });
@@ -343,6 +547,20 @@ namespace RimWorldFrontiers.Sessions
                         connected = false;
                         Log.Warning("[Frontiers] Connexion refusée : " + packet.Error);
                     }
+                    else if (packet.Type == "session_paused")
+                    {
+                        ApplyRemotePause(SessionPayloadCodec.Deserialize<SessionPausePayload>(packet.JsonData));
+                    }
+                    else if (packet.Type == "session_resumed")
+                    {
+                        ClearSessionPause();
+                    }
+                    else if (packet.Type == "session_ending")
+                    {
+                        ClearSessionPause();
+                        SaveReconnectGame();
+                        Disconnect();
+                    }
                     else if (packet.Type == "world_mismatch")
                     {
                         worldCompatible = false;
@@ -365,6 +583,14 @@ namespace RimWorldFrontiers.Sessions
                         if (!result.Accepted) RollbackLocalTrade(result.RequestId);
                         Log.Message("[Frontiers] Action " + result.RequestId + " : " + result.State);
                     }
+                    else if (packet.Type == "caravan_trade_open")
+                    {
+                        OpenCaravanTradeDialog(SessionPayloadCodec.Deserialize<CaravanTradeInvitePayload>(packet.JsonData));
+                    }
+                    else if (packet.Type == "caravan_invite_refused")
+                    {
+                        Messages.Message(packet.Error ?? "Votre invitation de commerce a été refusée.", MessageTypeDefOf.RejectInput, false);
+                    }
                     else if (packet.Type == "trade_deliver")
                     {
                         HandleTradeDelivery(packet.JsonData);
@@ -384,32 +610,43 @@ namespace RimWorldFrontiers.Sessions
 
         private void RefreshLocalColony()
         {
-            if (Find.CurrentMap == null || string.IsNullOrEmpty(playerId)) return;
-            ColonyPresence presence = new ColonyPresence
+            if (string.IsNullOrEmpty(playerId)) return;
+            ColonyPresence presence = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == playerId; });
+            if (Find.CurrentMap != null)
             {
-                PlayerId = playerId,
-                PlayerName = playerName,
-                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
-                Tile = Find.CurrentMap.Tile,
-                MapTileCount = worldTileCount,
-                WorldSeed = worldSeed,
-                WorldFingerprint = worldFingerprint,
-                FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount,
-                LastSeenUtcTicks = DateTime.UtcNow.Ticks
-            };
+                if (presence == null) presence = new ColonyPresence();
+                presence.PlayerId = playerId;
+                presence.PlayerName = playerName;
+                presence.ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label;
+                presence.Tile = Find.CurrentMap.Tile;
+                presence.MapTileCount = worldTileCount;
+                presence.WorldSeed = worldSeed;
+                presence.WorldFingerprint = worldFingerprint;
+                presence.FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount;
+            }
+            if (presence == null) return;
+            presence.LastSeenUtcTicks = DateTime.UtcNow.Ticks;
+            presence.Caravans = BuildLocalCaravanPresence();
             UpsertColony(presence);
         }
 
         private void SendClientPresence()
         {
-            if (client == null || !connected || Find.CurrentMap == null) return;
-            ColonyPresence presence = new ColonyPresence
+            if (client == null || !connected || string.IsNullOrEmpty(playerId)) return;
+            ColonyPresence presence = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == playerId; });
+            if (Find.CurrentMap != null)
             {
-                PlayerId = playerId, PlayerName = playerName,
-                ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label,
-                Tile = Find.CurrentMap.Tile, MapTileCount = worldTileCount,
-                WorldSeed = worldSeed, WorldFingerprint = worldFingerprint, FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount, LastSeenUtcTicks = DateTime.UtcNow.Ticks
-            };
+                if (presence == null) presence = new ColonyPresence();
+                presence.PlayerId = playerId; presence.PlayerName = playerName;
+                presence.ColonyName = Find.CurrentMap.Parent == null ? "Colonie" : Find.CurrentMap.Parent.Label;
+                presence.Tile = Find.CurrentMap.Tile; presence.MapTileCount = worldTileCount;
+                presence.WorldSeed = worldSeed; presence.WorldFingerprint = worldFingerprint;
+                presence.FreeColonists = Find.CurrentMap.mapPawns.FreeColonistsCount;
+            }
+            if (presence == null) return;
+            presence.LastSeenUtcTicks = DateTime.UtcNow.Ticks;
+            presence.Caravans = BuildLocalCaravanPresence();
+            UpsertColony(presence);
             SendClientMessage(new ProtocolMessage
             {
                 Version = ProtocolCodec.CurrentVersion, Type = "colony_presence",
@@ -427,6 +664,13 @@ namespace RimWorldFrontiers.Sessions
                 TileCount = worldTileCount, WorldFingerprint = worldFingerprint, Revision = ++snapshotRevision
             };
             snapshot.Colonies.AddRange(colonies);
+            for (int i = 0; i < colonies.Count; i++)
+                if (colonies[i] != null && colonies[i].Caravans != null)
+                    snapshot.Caravans.AddRange(colonies[i].Caravans);
+            remoteCaravans.Clear();
+            remoteCaravans.AddRange(snapshot.Caravans);
+            ProcessArrivedCaravanInvitations(snapshot.Caravans);
+            SyncRemoteCaravanMarkers();
             ProtocolMessage packet = new ProtocolMessage
             {
                 Version = ProtocolCodec.CurrentVersion, Type = "world_snapshot",
@@ -448,7 +692,10 @@ namespace RimWorldFrontiers.Sessions
             worldCompatible = true;
             colonies.Clear();
             if (snapshot.Colonies != null) colonies.AddRange(snapshot.Colonies);
+            remoteCaravans.Clear();
+            if (snapshot.Caravans != null) remoteCaravans.AddRange(snapshot.Caravans);
             SyncWorldMarkers();
+            SyncRemoteCaravanMarkers();
         }
 
         private void SyncWorldMarkers()
@@ -561,6 +808,174 @@ namespace RimWorldFrontiers.Sessions
             record.Faction = faction;
         }
 
+        public void SendCaravanToColony(string caravanLoadId, string targetPlayerId)
+        {
+            if (!connected || !worldCompatible || string.IsNullOrEmpty(caravanLoadId) || string.IsNullOrEmpty(targetPlayerId))
+                throw new InvalidOperationException("Session indisponible ou destination invalide.");
+            ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == targetPlayerId; });
+            if (target == null || target.Tile < 0 || target.Tile >= Find.WorldGrid.TilesCount)
+                throw new InvalidOperationException("Destination absente de la carte du monde.");
+            Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == caravanLoadId; });
+            if (caravan == null) throw new InvalidOperationException("Cette caravane n'existe plus sur votre carte du monde.");
+            if (caravan.pather == null) throw new InvalidOperationException("La caravane ne possède pas de navigateur valide.");
+            caravan.pather.StartPath(new PlanetTile(target.Tile), null, false, false);
+            LocalCaravanRoute route = localCaravanRoutes.Find(delegate(LocalCaravanRoute item) { return item != null && item.CaravanLoadId == caravanLoadId; });
+            if (route == null) { route = new LocalCaravanRoute { CaravanLoadId = caravanLoadId }; localCaravanRoutes.Add(route); }
+            // A new explicit dispatch is a new visit, even when the same caravan returns to the same colony.
+            route.RouteVisitId = Guid.NewGuid().ToString("N");
+            route.TargetPlayerId = targetPlayerId; route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName;
+            route.Arrived = caravan.Tile == new PlanetTile(target.Tile);
+            Log.Message("[Frontiers] La caravane " + caravan.Label + " part vers " + target.ColonyName + ".");
+            RefreshLocalColony();
+            if (isHost) PublishSnapshot(); else SendClientPresence();
+        }
+
+
+        private List<TradeItemStack> BuildCaravanCargo(Caravan caravan)
+        {
+            List<TradeItemStack> cargo = new List<TradeItemStack>();
+            if (caravan == null) return cargo;
+            foreach (Thing thing in CaravanInventoryUtility.AllInventoryItems(caravan))
+            {
+                if (cargo.Count >= 64) break;
+                if (thing == null || thing.def == null || thing.def.category != ThingCategory.Item || !HasOnlySerializableComps(thing)) continue;
+                cargo.Add(CaptureTradeItem(thing));
+            }
+            return cargo;
+        }
+
+        private List<string> BuildCaravanPawnLabels(Caravan caravan)
+        {
+            List<string> labels = new List<string>();
+            if (caravan == null || caravan.PawnsListForReading == null) return labels;
+            for (int i = 0; i < caravan.PawnsListForReading.Count && i < 128; i++)
+            {
+                Pawn pawn = caravan.PawnsListForReading[i];
+                if (pawn != null) labels.Add(pawn.LabelShort + (pawn.RaceProps.Animal ? " (animal)" : ""));
+            }
+            return labels;
+        }
+
+        private void ProcessArrivedCaravanInvitations(IList<FrontiersCaravanPresence> caravans)
+        {
+            if (!isHost || registry == null || caravans == null || sessionPaused) return;
+            for (int i = 0; i < caravans.Count; i++)
+            {
+                FrontiersCaravanPresence caravan = caravans[i];
+                if (caravan == null || !caravan.Arrived || caravan.Moving || string.IsNullOrEmpty(caravan.RouteId) || string.IsNullOrEmpty(caravan.TargetPlayerId) || sentCaravanInvitations.Contains(caravan.RouteId)) continue;
+                ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == caravan.TargetPlayerId; });
+                if (target == null || caravan.Tile != target.Tile || caravan.OwnerPlayerId == target.PlayerId) continue;
+                int targetPeer;
+                if (!registry.TryGetPeerId(target.PlayerId, out targetPeer) && target.PlayerId != playerId) continue;
+                ActionRequest invite = new ActionRequest { RequestId = Guid.NewGuid().ToString("N"), Kind = "caravan_invite", TargetPlayerId = target.PlayerId, Payload = SessionPayloadCodec.Serialize(caravan) };
+                ActionResult accepted = actions.Submit(caravan.OwnerPlayerId, invite, knownPlayers);
+                if (!accepted.Accepted) { Log.Warning("[Frontiers] Invitation de caravane refusée par l'hôte : " + accepted.Reason); continue; }
+                sentCaravanInvitations.Add(caravan.RouteId);
+                if (target.PlayerId == playerId) incomingActions.Add(invite);
+                else SendHostMessage(targetPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_incoming", MessageId = Guid.NewGuid().ToString("N"), PlayerName = caravan.OwnerName, JsonData = SessionPayloadCodec.Serialize(invite) });
+                Log.Message("[Frontiers] Invitation de commerce envoyée à " + target.PlayerName + " pour la caravane " + caravan.CaravanLabel + ".");
+            }
+        }
+
+        private void ShowPendingCaravanInvitation()
+        {
+            if (!connected || Current.Game != game) return;
+            for (int i = 0; i < incomingActions.Count; i++)
+            {
+                ActionRequest request = incomingActions[i];
+                if (request == null || request.Kind != "caravan_invite" || shownCaravanInvitationIds.Contains(request.RequestId)) continue;
+                shownCaravanInvitationIds.Add(request.RequestId);
+                Find.WindowStack.Add(new Dialog_FrontiersCaravanInvite(this, request));
+                break;
+            }
+        }
+
+
+        private void NotifyCaravanInvitationRefused(ActionRequest invite, string ownerId)
+        {
+            if (ownerId == playerId)
+                Messages.Message("Votre invitation de visite de caravane a été refusée.", MessageTypeDefOf.RejectInput, false);
+            int ownerPeer;
+            if (registry != null && registry.TryGetPeerId(ownerId, out ownerPeer))
+                SendHostMessage(ownerPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "caravan_invite_refused", MessageId = Guid.NewGuid().ToString("N"), Error = "Votre invitation de visite de caravane a été refusée." });
+        }
+
+        private void OpenCaravanTradeForParticipants(ActionRequest invite, string ownerId, string targetId)
+        {
+            FrontiersCaravanPresence manifest = SessionPayloadCodec.Deserialize<FrontiersCaravanPresence>(invite.Payload);
+            CaravanTradeInvitePayload payload = new CaravanTradeInvitePayload { RequestId = invite.RequestId, OwnerPlayerId = ownerId, TargetPlayerId = targetId, Manifest = manifest };
+            ProtocolMessage packet = new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "caravan_trade_open", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(payload) };
+            if (ownerId == playerId || targetId == playerId) OpenCaravanTradeDialog(payload);
+            int ownerPeer; if (registry != null && registry.TryGetPeerId(ownerId, out ownerPeer)) SendHostMessage(ownerPeer, packet);
+            int targetPeer; if (registry != null && registry.TryGetPeerId(targetId, out targetPeer)) SendHostMessage(targetPeer, packet);
+        }
+
+        private void OpenCaravanTradeDialog(CaravanTradeInvitePayload payload)
+        {
+            if (payload == null || payload.Manifest == null) return;
+            Find.WindowStack.Add(new Dialog_FrontiersCaravanTrade(this, payload));
+        }
+
+        public void RespondToCaravanInvitation(string requestId, bool accept) { RespondToAction(requestId, accept); }
+        public void OpenTradeOfferForCaravan(string targetPlayerId, string itemSpecification) { RequestTrade(targetPlayerId, itemSpecification); }
+
+        private void UpdateLocalCaravanRoutes()
+        {
+            if (!connected || Find.WorldObjects == null) return;
+            for (int i = localCaravanRoutes.Count - 1; i >= 0; i--)
+            {
+                LocalCaravanRoute route = localCaravanRoutes[i];
+                Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
+                if (caravan == null) { localCaravanRoutes.RemoveAt(i); continue; }
+                ColonyPresence target = colonies.Find(delegate(ColonyPresence item) { return item != null && item.PlayerId == route.TargetPlayerId; });
+                if (target != null) { route.TargetTile = target.Tile; route.TargetColonyName = target.ColonyName; }
+                bool arrived = target != null && caravan.Tile == new PlanetTile(target.Tile) && (caravan.pather == null || !caravan.pather.Moving);
+                if (arrived && !route.Arrived) Log.Message("[Frontiers] La caravane " + caravan.Label + " est arrivée à " + route.TargetColonyName + ".");
+                route.Arrived = arrived;
+            }
+        }
+
+        private List<FrontiersCaravanPresence> BuildLocalCaravanPresence()
+        {
+            List<FrontiersCaravanPresence> result = new List<FrontiersCaravanPresence>();
+            if (Find.WorldObjects == null) return result;
+            for (int i = 0; i < localCaravanRoutes.Count; i++)
+            {
+                LocalCaravanRoute route = localCaravanRoutes[i];
+                Caravan caravan = Find.WorldObjects.Caravans.Find(delegate(Caravan item) { return item != null && item.GetUniqueLoadID() == route.CaravanLoadId; });
+                if (caravan == null) continue;
+                result.Add(new FrontiersCaravanPresence { CaravanId = route.CaravanLoadId, OwnerPlayerId = playerId, OwnerName = playerName, CaravanLabel = caravan.Label, Tile = caravan.Tile, TargetTile = route.TargetTile, TargetPlayerId = route.TargetPlayerId, TargetColonyName = route.TargetColonyName, RouteVisitId = route.RouteVisitId, PawnCount = caravan.PawnsListForReading == null ? 0 : caravan.PawnsListForReading.Count, Moving = caravan.pather != null && caravan.pather.Moving, Arrived = route.Arrived, Cargo = BuildCaravanCargo(caravan), PawnLabels = BuildCaravanPawnLabels(caravan) });
+            }
+            return result;
+        }
+
+        private void SyncRemoteCaravanMarkers()
+        {
+            if (Find.WorldObjects == null || string.IsNullOrEmpty(playerId)) return;
+            HashSet<string> wanted = new HashSet<string>();
+            for (int i = 0; i < remoteCaravans.Count; i++)
+            {
+                FrontiersCaravanPresence presence = remoteCaravans[i];
+                if (presence == null || presence.OwnerPlayerId == playerId || string.IsNullOrEmpty(presence.RouteId) || presence.Tile < 0 || presence.Tile >= Find.WorldGrid.TilesCount) continue;
+                wanted.Add(presence.RouteId);
+                RemoteCaravanMarker marker = null;
+                foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects)
+                { RemoteCaravanMarker candidate = worldObject as RemoteCaravanMarker; if (candidate != null && candidate.RouteId == presence.RouteId) { marker = candidate; break; } }
+                if (marker == null)
+                {
+                    WorldObjectDef def = DefDatabase<WorldObjectDef>.GetNamedSilentFail("Frontiers_RemoteCaravan");
+                    if (def == null) { Log.Error("[Frontiers] Définition Frontiers_RemoteCaravan introuvable."); return; }
+                    marker = WorldObjectMaker.MakeWorldObject(def) as RemoteCaravanMarker;
+                    if (marker == null) continue;
+                    Find.WorldObjects.Add(marker);
+                }
+                marker.RouteId = presence.RouteId; marker.OwnerPlayerId = presence.OwnerPlayerId; marker.OwnerName = presence.OwnerName; marker.CaravanLabel = presence.CaravanLabel; marker.TargetColonyName = presence.TargetColonyName; marker.PawnCount = presence.PawnCount; marker.Moving = presence.Moving; marker.Arrived = presence.Arrived; marker.Tile = presence.Tile;
+            }
+            List<RemoteCaravanMarker> stale = new List<RemoteCaravanMarker>();
+            foreach (WorldObject worldObject in Find.WorldObjects.AllWorldObjects) { RemoteCaravanMarker marker = worldObject as RemoteCaravanMarker; if (marker != null && !wanted.Contains(marker.RouteId)) stale.Add(marker); }
+            for (int i = 0; i < stale.Count; i++) Find.WorldObjects.Remove(stale[i]);
+        }
+
         private void UpsertColony(ColonyPresence presence)
         {
             if (presence == null || string.IsNullOrEmpty(presence.PlayerId)) return;
@@ -601,20 +1016,31 @@ namespace RimWorldFrontiers.Sessions
                 });
         }
 
+        public void RequestGift(string targetPlayerId, string itemSpecification)
+        {
+            RequestItemTransfer(targetPlayerId, itemSpecification, "gift_offer");
+        }
+
         public void RequestTrade(string targetPlayerId, string itemSpecification)
+        {
+            RequestItemTransfer(targetPlayerId, itemSpecification, "trade_offer");
+        }
+
+        private void RequestItemTransfer(string targetPlayerId, string itemSpecification, string actionKind)
         {
             if (!connected || !worldCompatible || string.IsNullOrEmpty(targetPlayerId))
                 throw new InvalidOperationException("Session indisponible ou monde incompatible.");
             if (string.IsNullOrEmpty(itemSpecification))
                 throw new ArgumentException("Indiquez les ressources à transférer sous la forme Steel:100;Silver:50.");
 
+            Map sourceMap = Find.CurrentMap ?? (Find.Maps.Count > 0 ? Find.Maps[0] : null);
             TradeOfferPayload offer = ReserveTradeItems(itemSpecification);
             string requestId = Guid.NewGuid().ToString("N");
             LocalTradeEscrow escrow = new LocalTradeEscrow
             {
                 RequestId = requestId,
                 TargetPlayerId = targetPlayerId,
-                SourceMapId = Find.CurrentMap == null ? -1 : Find.CurrentMap.uniqueID,
+                SourceMapId = sourceMap == null ? -1 : sourceMap.uniqueID,
                 Payload = SessionPayloadCodec.Serialize(offer)
             };
             localTradeEscrows.Add(escrow);
@@ -625,7 +1051,7 @@ namespace RimWorldFrontiers.Sessions
                 {
                     RequestId = requestId,
                     TargetPlayerId = targetPlayerId,
-                    Kind = "trade_offer",
+                    Kind = actionKind,
                     Payload = escrow.Payload
                 });
             }
@@ -638,8 +1064,8 @@ namespace RimWorldFrontiers.Sessions
 
         private TradeOfferPayload ReserveTradeItems(string specification)
         {
-            Map map = Find.CurrentMap;
-            if (map == null) throw new InvalidOperationException("Ouvrez la carte de votre colonie avant de préparer un transfert.");
+            Map map = Find.CurrentMap ?? (Find.Maps.Count > 0 ? Find.Maps[0] : null);
+            if (map == null) throw new InvalidOperationException("Aucune carte de colonie chargée pour préparer un transfert.");
             TradeOfferPayload offer = new TradeOfferPayload();
             string[] entries = specification.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
             if (entries.Length == 0 || entries.Length > 64)
@@ -988,7 +1414,7 @@ namespace RimWorldFrontiers.Sessions
 
         public void RequestAction(string targetPlayerId, string kind, string payload)
         {
-            if (kind == "trade_offer")
+            if (kind == "trade_offer" || kind == "gift_offer")
                 throw new InvalidOperationException("Utilisez le transfert de ressources Frontiers pour réserver et sécuriser les objets.");
             SubmitActionRequest(new ActionRequest
             {
@@ -1003,7 +1429,7 @@ namespace RimWorldFrontiers.Sessions
         {
             if (!connected || !worldCompatible || request == null || string.IsNullOrEmpty(request.TargetPlayerId))
                 throw new InvalidOperationException("Session indisponible ou monde incompatible.");
-            if (request.Kind == "trade_offer")
+            if ((request.Kind == "trade_offer" || request.Kind == "gift_offer"))
             {
                 string reason;
                 if (!ValidateTradeOffer(request.Payload, out reason))
@@ -1038,9 +1464,13 @@ namespace RimWorldFrontiers.Sessions
                     SendHostMessage(actorPeer, new ProtocolMessage { Version = ProtocolCodec.CurrentVersion, Type = "action_result", MessageId = Guid.NewGuid().ToString("N"), JsonData = SessionPayloadCodec.Serialize(result) });
                 Log.Message("[Frontiers] Réponse locale : " + result.State);
                 incomingActions.RemoveAll(delegate(ActionRequest item) { return item.RequestId == requestId; });
-                if (originalRequest != null && originalRequest.Kind == "trade_offer" && result.Accepted)
+                if (originalRequest != null && originalRequest.Kind == "caravan_invite" && result.Accepted)
+                    OpenCaravanTradeForParticipants(originalRequest, actorId, targetId);
+                else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && result.Accepted)
                     BeginTradeTransfer(originalRequest, actorId, targetId);
-                else if (originalRequest != null && originalRequest.Kind == "trade_offer" && actorId == playerId)
+                else if (originalRequest != null && originalRequest.Kind == "caravan_invite" && !result.Accepted)
+                    NotifyCaravanInvitationRefused(originalRequest, actorId);
+                else if (originalRequest != null && (originalRequest.Kind == "trade_offer" || originalRequest.Kind == "gift_offer") && actorId == playerId)
                     RollbackLocalTrade(requestId);
                 return;
             }
@@ -1093,9 +1523,15 @@ namespace RimWorldFrontiers.Sessions
             Scribe_Values.Look(ref port, "frontiersPort", 27855);
             Scribe_Values.Look(ref hostAddress, "frontiersHostAddress", "127.0.0.1");
             Scribe_Values.Look(ref isHost, "frontiersWasHost", false);
+            Scribe_Values.Look(ref sessionPaused, "frontiersSessionPaused", false);
+            Scribe_Values.Look(ref disconnectedPlayerName, "frontiersDisconnectedPlayerName");
+            Scribe_Values.Look(ref pauseDeadlineUtcTicks, "frontiersPauseDeadlineUtcTicks", 0L);
             Scribe_Values.Look(ref worldCompatible, "frontiersWorldCompatible", true);
             Scribe_Collections.Look(ref savedPlayers, "frontiersSavedPlayers", LookMode.Deep);
             Scribe_Collections.Look(ref colonies, "frontiersColonies", LookMode.Deep);
+            Scribe_Collections.Look(ref remoteCaravans, "frontiersRemoteCaravans", LookMode.Deep);
+            Scribe_Collections.Look(ref localCaravanRoutes, "frontiersLocalCaravanRoutes", LookMode.Deep);
+            Scribe_Collections.Look(ref sentCaravanInvitations, "frontiersSentCaravanInvitations", LookMode.Value);
             Scribe_Collections.Look(ref remotePlayers, "frontiersRemotePlayers", LookMode.Deep);
             Scribe_Collections.Look(ref localTradeEscrows, "frontiersLocalTradeEscrows", LookMode.Deep);
             Scribe_Collections.Look(ref tradeTransfers, "frontiersTradeTransfers", LookMode.Deep);
@@ -1103,6 +1539,9 @@ namespace RimWorldFrontiers.Sessions
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 if (colonies == null) colonies = new List<ColonyPresence>();
+                if (remoteCaravans == null) remoteCaravans = new List<FrontiersCaravanPresence>();
+                if (localCaravanRoutes == null) localCaravanRoutes = new List<LocalCaravanRoute>();
+                if (sentCaravanInvitations == null) sentCaravanInvitations = new List<string>();
                 if (remotePlayers == null) remotePlayers = new List<RemotePlayerRecord>();
                 if (localTradeEscrows == null) localTradeEscrows = new List<LocalTradeEscrow>();
                 if (tradeTransfers == null) tradeTransfers = new List<TradeTransferRecord>();
@@ -1123,6 +1562,9 @@ namespace RimWorldFrontiers.Sessions
             {
                 connected = false;
                 connecting = false;
+                pauseDialogOpen = false;
+                waitingForReconnect = false;
+                endSessionPending = false;
             }
         }
 

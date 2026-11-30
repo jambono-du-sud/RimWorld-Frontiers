@@ -74,7 +74,7 @@ namespace RimWorldFrontiers.Networking
                     int peerId = Interlocked.Increment(ref nextPeerId);
                     PeerConnection peer = new PeerConnection(client);
                     if (!clients.TryAdd(peerId, peer)) { peer.Close(); continue; }
-                    Task.Run(() => ReceiveLoopAsync(peerId, peer));
+                    _ = Task.Run(() => ReceiveLoopAsync(peerId, peer));
                     incoming.Enqueue(new HostMessage(peerId, null, true));
                     client = null;
                 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -23,6 +24,11 @@ namespace RimWorldFrontiers.Sessions
         [DataMember(Order=6)] public string Error;
         [DataMember(Order=7)] public bool Locked;
         [DataMember(Order=8)] public List<LobbyMember> Members = new List<LobbyMember>();
+        [DataMember(Order=9)] public string ColonyName;
+        [DataMember(Order=10)] public string Emblem;
+        [DataMember(Order=11)] public string Color;
+        [DataMember(Order=12)] public string Motto;
+        [DataMember(Order=13)] public bool Ready;
     }
     [DataContract]
     public sealed class LobbyMember
@@ -31,28 +37,45 @@ namespace RimWorldFrontiers.Sessions
         [DataMember(Order=2)] public string PlayerName;
         [DataMember(Order=3)] public bool Connected;
         [DataMember(Order=4)] public bool IsHost;
+        [DataMember(Order=5)] public string ColonyName;
+        [DataMember(Order=6)] public string Emblem;
+        [DataMember(Order=7)] public string Color;
+        [DataMember(Order=8)] public string Motto;
+        [DataMember(Order=9)] public bool Ready;
     }
 
     // Persistent process-level service: available before RimWorld creates a Game/World.
     public sealed class PreGameLobbyManager
     {
-        private const string IdKey = "Frontiers.Lobby.PlayerId";
-        private const string TokenKey = "Frontiers.Lobby.Token";
+        // Unity PlayerPrefs are shared by two RimWorld processes on the same PC.
+        // Scope identity/token keys to the process to prevent duplicate local players.
+        private static readonly string InstanceSuffix = Process.GetCurrentProcess().Id.ToString();
+        private static readonly string IdKey = "Frontiers.Lobby.PlayerId." + InstanceSuffix;
+        private static readonly string TokenKey = "Frontiers.Lobby.Token." + InstanceSuffix;
         private const string NameKey = "Frontiers.Lobby.Name";
         private const string SessionKey = "Frontiers.Lobby.Session";
         private const string RosterKey = "Frontiers.Lobby.Roster";
         private const string LockedKey = "Frontiers.Lobby.Locked";
         private const string AddressKey = "Frontiers.Lobby.Address";
         private const string PortKey = "Frontiers.Lobby.Port";
+        private const string ColonyKey = "Frontiers.Lobby.Colony";
+        private const string EmblemKey = "Frontiers.Lobby.Emblem";
+        private const string ColorKey = "Frontiers.Lobby.Color";
+        private const string MottoKey = "Frontiers.Lobby.Motto";
+        private const string ReadyKey = "Frontiers.Lobby.Ready";
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
         private readonly List<LobbyMember> members = new List<LobbyMember>();
         private HostServer host;
         private LanClient client;
+        private LanLobbyDiscovery discovery;
+        private string discoveryError;
         private string playerId;
         private string token;
         private string sessionId;
         private string playerName;
+        private string colonyName, emblem, colonyColor, motto;
+        private bool ready;
         private string hostAddress = "127.0.0.1";
         private int port = 27855;
         private bool isHost, connected, connecting, locked;
@@ -61,9 +84,16 @@ namespace RimWorldFrontiers.Sessions
         public static PreGameLobbyManager Instance { get; } = new PreGameLobbyManager();
         private PreGameLobbyManager()
         {
+            try { discovery = new LanLobbyDiscovery(); }
+            catch (Exception ex) { discoveryError = "Découverte LAN indisponible : " + ex.Message; }
             playerId = PlayerPrefs.GetString(IdKey, "");
             token = PlayerPrefs.GetString(TokenKey, "");
             playerName = PlayerPrefs.GetString(NameKey, "Player");
+            colonyName = PlayerPrefs.GetString(ColonyKey, "Nouvelle colonie");
+            emblem = PlayerPrefs.GetString(EmblemKey, "[+]");
+            colonyColor = PlayerPrefs.GetString(ColorKey, "Bleu");
+            motto = PlayerPrefs.GetString(MottoKey, "Vers un nouvel horizon");
+            ready = PlayerPrefs.GetInt(ReadyKey, 0) == 1;
             hostAddress = PlayerPrefs.GetString(AddressKey, "127.0.0.1");
             port = PlayerPrefs.GetInt(PortKey, 27855);
             sessionId = PlayerPrefs.GetString(SessionKey, "");
@@ -82,20 +112,31 @@ namespace RimWorldFrontiers.Sessions
         }
         public string PlayerName { get { return playerName; } set { playerName = Normalize(value); PlayerPrefs.SetString(NameKey, playerName); } }
         public string HostAddress { get { return hostAddress; } set { hostAddress = value ?? ""; } }
+        public string ColonyName { get { return colonyName; } }
+        public string Emblem { get { return emblem; } }
+        public string ColonyColor { get { return colonyColor; } }
+        public string Motto { get { return motto; } }
+        public bool IsReady { get { return ready; } }
+        public int ReadyPlayerCount { get { Pump(); int count=0; for(int i=0;i<members.Count;i++) if(members[i].Ready) count++; return count; } }
         public int Port { get { return port; } set { if(value<1 || value>65535) throw new ArgumentOutOfRangeException(); port=value; } }
         public string SessionId { get { return sessionId ?? ""; } }
+        public IList<DiscoveredLobby> DiscoveredLobbies
+        {
+            get { return discovery == null ? (IList<DiscoveredLobby>)new List<DiscoveredLobby>().AsReadOnly() : discovery.GetLobbies(); }
+        }
+        public string DiscoveryError { get { return discoveryError; } }
         public bool IsHost { get { return isHost; } }
         public bool IsConnected { get { Pump(); return connected; } }
         public bool IsConnecting { get { return connecting; } }
         public bool IsLocked { get { Pump(); return locked; } }
         public bool HasLockedManifest { get { return PlayerPrefs.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(PlayerPrefs.GetString(SessionKey, "")); } }
         public IList<LobbyMember> Members { get { Pump(); return members.AsReadOnly(); } }
-        public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count<2) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected) return false; return true; } }
+        public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count<2) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected || !members[i].Ready) return false; return true; } }
         public int ConnectedPlayerCount { get { Pump(); int count=0; for(int i=0;i<members.Count;i++) if(members[i].Connected) count++; return count; } }
         public bool HasMinimumPlayers { get { Pump(); return members.Count>=2; } }
         public string Status
         {
-            get { Pump(); if(!string.IsNullOrEmpty(error)) return error; if(connecting) return "Connexion en cours"; if(!connected) return "Aucune session"; if(!locked) return "Lobby ouvert — "+members.Count+" joueur(s), 2 minimum"; return CanLoadWorld ? "Équipe complète — prête à partir" : "En attente des joueurs d'origine"; }
+            get { Pump(); if(!string.IsNullOrEmpty(error)) return error; if(connecting) return "Connexion en cours"; if(!connected) return "Aucune session"; if(!locked) return "Lobby ouvert — "+members.Count+" joueur(s), 2 minimum"; return CanLoadWorld ? "Équipe complète — prête à partir" : "Prêts : "+ReadyPlayerCount+"/"+members.Count+" — en attente"; }
         }
 
         public void HostSession()
@@ -112,16 +153,34 @@ namespace RimWorldFrontiers.Sessions
                 members.Insert(0, local);
             }
             local.PlayerName=Normalize(playerName); local.IsHost=true; local.Connected=true;
-            for (int i=0;i<members.Count;i++) if(members[i].PlayerId!=playerId) members[i].Connected=false;
+            ApplyLocalProfile(local);
+            for (int i=0;i<members.Count;i++) { members[i].Ready=false; if(members[i].PlayerId!=playerId) members[i].Connected=false; }
+            ready=false; PlayerPrefs.SetInt(ReadyKey,0);
             PersistManifest();
             host = new HostServer(IPAddress.Any,port);
-            try { host.Start(); } catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
+            try
+            {
+                host.Start();
+                UpdateDiscoveryBeacon();
+            }
+            catch { host.Dispose(); host=null; connected=false; isHost=false; throw; }
         }
-        public async Task JoinSessionAsync()
+        public async Task JoinDiscoveredLobbyAsync(DiscoveredLobby lobby)
+        {
+            if (lobby == null) throw new ArgumentNullException(nameof(lobby));
+            if (string.IsNullOrWhiteSpace(lobby.Address) || lobby.Port < 1 || lobby.Port > 65535)
+                throw new ArgumentException("Les informations de cette session LAN sont invalides.");
+            hostAddress = lobby.Address;
+            port = lobby.Port;
+            sessionId = lobby.SessionId;
+            await JoinSessionAsync(lobby.SessionId);
+        }
+        public async Task JoinSessionAsync(string expectedSessionId = null)
         {
             EnsureIdle();
             if(string.IsNullOrWhiteSpace(hostAddress)) throw new ArgumentException("Adresse de l'hôte requise.");
             connecting=true; error=null;
+            if (!string.IsNullOrWhiteSpace(expectedSessionId)) sessionId = expectedSessionId;
             PlayerPrefs.SetString(AddressKey, hostAddress.Trim()); PlayerPrefs.SetInt(PortKey, port); PlayerPrefs.Save();
             LanClient next=new LanClient(); client=next;
             try
@@ -132,6 +191,21 @@ namespace RimWorldFrontiers.Sessions
             }
             catch(Exception ex) { next.Dispose(); client=null; connecting=false; error=ex.Message; throw; }
         }
+        public void SetColonyProfile(string newName, string newEmblem, string newColor, string newMotto)
+        {
+            colonyName=NormalizeProfile(newName,24,"Nom de colonie"); emblem=NormalizeProfile(newEmblem,8,"Emblème"); colonyColor=NormalizeProfile(newColor,16,"Couleur"); motto=NormalizeProfile(newMotto,48,"Devise");
+            PlayerPrefs.SetString(ColonyKey,colonyName); PlayerPrefs.SetString(EmblemKey,emblem); PlayerPrefs.SetString(ColorKey,colonyColor); PlayerPrefs.SetString(MottoKey,motto); PlayerPrefs.Save();
+            LobbyMember local=Find(playerId); if(local!=null) { ApplyLocalProfile(local); local.Ready=false; ready=false; PersistManifest(); if(isHost) BroadcastSnapshot(); else SendClient(new LobbyPacket{Type="profile",PlayerId=playerId,ColonyName=colonyName,Emblem=emblem,Color=colonyColor,Motto=motto}); }
+        }
+        public void SetReady(bool value)
+        {
+            if(!locked) throw new InvalidOperationException("L'hôte doit d'abord verrouiller l'équipe.");
+            ready=value; PlayerPrefs.SetInt(ReadyKey,ready?1:0); PlayerPrefs.Save();
+            LobbyMember local=Find(playerId); if(local!=null) local.Ready=ready;
+            if(isHost) { PersistManifest(); BroadcastSnapshot(); } else SendClient(new LobbyPacket{Type="ready",PlayerId=playerId,Ready=ready});
+        }
+        private void ApplyLocalProfile(LobbyMember m) { m.ColonyName=colonyName; m.Emblem=emblem; m.Color=colonyColor; m.Motto=motto; m.Ready=ready; }
+        private static string NormalizeProfile(string value,int max,string label) { string s=(value??"").Trim(); if(s.Length<1 || s.Length>max) throw new ArgumentException(label+" : 1 à "+max+" caractères."); return s; }
         public void LockRoster()
         {
             Pump();
@@ -151,7 +225,7 @@ namespace RimWorldFrontiers.Sessions
             if (!isHost && !locked) return;
             LobbyPacket manifest = new LobbyPacket { Type="manifest", SessionId=sessionId, Locked=locked };
             for(int i=0;i<members.Count;i++)
-                manifest.Members.Add(new LobbyMember { PlayerId=members[i].PlayerId, PlayerName=members[i].PlayerName, Connected=false, IsHost=members[i].IsHost });
+                manifest.Members.Add(new LobbyMember { PlayerId=members[i].PlayerId, PlayerName=members[i].PlayerName, Connected=false, IsHost=members[i].IsHost, ColonyName=members[i].ColonyName, Emblem=members[i].Emblem, Color=members[i].Color, Motto=members[i].Motto, Ready=members[i].Ready });
             PlayerPrefs.SetString(SessionKey, sessionId ?? "");
             PlayerPrefs.SetString(RosterKey, Encode(manifest));
             PlayerPrefs.SetInt(LockedKey, locked ? 1 : 0);
@@ -162,6 +236,7 @@ namespace RimWorldFrontiers.Sessions
         public void Disconnect()
         {
             if(host!=null) { host.Dispose(); host=null; }
+            if(discovery!=null) discovery.StopHosting();
             if(client!=null) { client.Dispose(); client=null; }
             peerPlayers.Clear(); members.Clear(); sessionId=null;
             connected=false; connecting=false; isHost=false; locked=false; error=null;
@@ -187,6 +262,14 @@ namespace RimWorldFrontiers.Sessions
                 try
                 {
                     LobbyPacket p=Decode(hm.Payload);
+                    if(p.Type=="profile" || p.Type=="ready")
+                    {
+                        string knownId; if(!peerPlayers.TryGetValue(hm.PeerId,out knownId) || knownId!=p.PlayerId) continue;
+                        LobbyMember updated=Find(knownId); if(updated==null) continue;
+                        if(p.Type=="profile") { updated.ColonyName=NormalizeProfile(p.ColonyName,24,"Nom de colonie"); updated.Emblem=NormalizeProfile(p.Emblem,8,"Emblème"); updated.Color=NormalizeProfile(p.Color,16,"Couleur"); updated.Motto=NormalizeProfile(p.Motto,48,"Devise"); updated.Ready=false; }
+                        else if(locked) updated.Ready=p.Ready;
+                        PersistManifest(); BroadcastSnapshot(); continue;
+                    }
                     if(p.Type!="hello") continue;
                     if(!string.IsNullOrEmpty(p.SessionId) && !string.Equals(p.SessionId,sessionId,StringComparison.Ordinal)) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Cette adresse héberge une autre session Frontiers."}); continue; }
                     LobbyMember m=Find(p.PlayerId);
@@ -198,7 +281,7 @@ namespace RimWorldFrontiers.Sessions
                     {
                         if(locked) { SendHost(hm.PeerId,new LobbyPacket{Type="reject",Error="Lobby verrouillé : seuls les joueurs d'origine peuvent revenir."}); continue; }
                         if(string.IsNullOrWhiteSpace(p.PlayerId) || string.IsNullOrWhiteSpace(p.PlayerName)) continue;
-                        m=new LobbyMember{PlayerId=p.PlayerId,PlayerName=Normalize(p.PlayerName)};
+                        m=new LobbyMember{PlayerId=p.PlayerId,PlayerName=Normalize(p.PlayerName),ColonyName="Nouvelle colonie",Emblem="[+]",Color="Bleu",Motto="Vers un nouvel horizon"};
                         members.Add(m); StoreToken(m.PlayerId,p.Token);
                     }
                     m.Connected=true; peerPlayers[hm.PeerId]=m.PlayerId;
@@ -219,28 +302,37 @@ namespace RimWorldFrontiers.Sessions
                         sessionId=p.SessionId; playerId=p.PlayerId; token=p.Token;
                         PlayerPrefs.SetString(IdKey,playerId); PlayerPrefs.SetString(TokenKey,token); PlayerPrefs.Save();
                         connecting=false; connected=true;
+                        SendClient(new LobbyPacket{Type="profile",PlayerId=playerId,ColonyName=colonyName,Emblem=emblem,Color=colonyColor,Motto=motto});
                     }
                     else if(p.Type=="snapshot")
                     {
                         sessionId=p.SessionId; locked=p.Locked; members.Clear();
                         if(p.Members!=null) members.AddRange(p.Members);
+                        LobbyMember local=Find(playerId); if(local!=null) { ready=local.Ready; PlayerPrefs.SetInt(ReadyKey,ready?1:0); }
                         PersistManifest();
                     }
                 }
                 catch(Exception ex) { error=ex.Message; }
             }
             if(client!=null && client.HasDisconnected) { client.Dispose(); client=null; connecting=false; connected=false; error="Connexion à l'hôte perdue."; }
+            if (isHost) UpdateDiscoveryBeacon();
+        }
+        private void UpdateDiscoveryBeacon()
+        {
+            if (discovery == null || !isHost || !connected) return;
+            discovery.UpdateHost(sessionId, Normalize(playerName), colonyName, port, members.Count, locked);
         }
         private void BroadcastSnapshot()
         {
             LobbyPacket p=new LobbyPacket{Type="snapshot",SessionId=sessionId,Locked=locked};
-            for(int i=0;i<members.Count;i++) p.Members.Add(new LobbyMember{PlayerId=members[i].PlayerId,PlayerName=members[i].PlayerName,Connected=members[i].Connected,IsHost=members[i].IsHost});
+            for(int i=0;i<members.Count;i++) p.Members.Add(new LobbyMember{PlayerId=members[i].PlayerId,PlayerName=members[i].PlayerName,Connected=members[i].Connected,IsHost=members[i].IsHost,ColonyName=members[i].ColonyName,Emblem=members[i].Emblem,Color=members[i].Color,Motto=members[i].Motto,Ready=members[i].Ready});
             string json=Encode(p);
             if(locked) PersistManifest();
             if(host==null) return;
             foreach(int peer in new List<int>(peerPlayers.Keys)) SendRaw(peer,json);
         }
         private void SendHost(int peer,LobbyPacket p) { SendRaw(peer,Encode(p)); }
+        private void SendClient(LobbyPacket p) { LanClient current=client; if(current==null) return; Task.Run(async delegate { try { await current.SendAsync(Encode(p),lifetime.Token).ConfigureAwait(false); } catch(Exception ex) { error=ex.Message; } }); }
         private void SendRaw(int peer,string json)
         {
             HostServer current=host; if(current==null) return;
