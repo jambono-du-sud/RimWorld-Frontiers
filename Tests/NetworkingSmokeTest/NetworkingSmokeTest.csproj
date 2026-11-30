@@ -9,5 +9,6 @@
     <Compile Include="../../Source/RimWorldFrontiers/Networking/HostServer.cs" Link="HostServer.cs" />
     <Compile Include="../../Source/RimWorldFrontiers/Networking/LanClient.cs" Link="LanClient.cs" />
     <Compile Include="../../Source/RimWorldFrontiers/Networking/PacketFraming.cs" Link="PacketFraming.cs" />
+    <Compile Include="../../Source/RimWorldFrontiers/Sessions/LanLobbyDiscovery.cs" Link="LanLobbyDiscovery.cs" />
   </ItemGroup>
 </Project>
