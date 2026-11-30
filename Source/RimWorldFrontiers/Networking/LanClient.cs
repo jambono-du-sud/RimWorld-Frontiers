@@ -31,8 +31,12 @@ namespace RimWorldFrontiers.Networking
             try
             {
                 token.ThrowIfCancellationRequested();
-                await client.ConnectAsync(host, port).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
+                Task connectTask = client.ConnectAsync(host, port);
+                using (token.Register(() => { try { client.Close(); } catch { } }))
+                {
+                    await connectTask.ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                }
                 client.NoDelay = true;
                 receiveTask = Task.Run(() => ReceiveLoopAsync(shutdown.Token));
             }
@@ -70,6 +74,7 @@ namespace RimWorldFrontiers.Networking
                     incoming.Enqueue(await PacketFraming.ReadAsync(stream, token).ConfigureAwait(false));
             }
             catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             catch (IOException) { }
             catch (SocketException) { }
             finally { Interlocked.Exchange(ref receiveEnded, 1); }
