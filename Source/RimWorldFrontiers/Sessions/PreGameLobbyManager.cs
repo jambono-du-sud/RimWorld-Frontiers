@@ -227,11 +227,20 @@ namespace RimWorldFrontiers.Sessions
             LanClient next=new LanClient(); client=next;
             try
             {
-                await next.ConnectAsync(hostAddress.Trim(),port,lifetime.Token);
+                using(CancellationTokenSource connectTimeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
+                {
+                    connectTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+                    await next.ConnectAsync(hostAddress.Trim(),port,connectTimeout.Token);
+                }
                 string json=Encode(new LobbyPacket { Type="hello", SessionId=sessionId, PlayerId=playerId, Token=token, PlayerName=Normalize(playerName) });
                 await next.SendAsync(json,lifetime.Token);
             }
-            catch(Exception ex) { next.Dispose(); client=null; connecting=false; error=ex.Message; throw; }
+            catch(Exception ex)
+            {
+                next.Dispose(); client=null; connecting=false;
+                error=ex is OperationCanceledException ? "Délai de connexion dépassé (8 secondes)." : ex.Message;
+                throw;
+            }
         }
         public void SetColonyProfile(string newName, string newEmblem, string newColor, string newMotto)
         {
