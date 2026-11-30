@@ -38,7 +38,7 @@ Each participant must currently load their own local copy of the same world. The
 4. Reconcile prisoner ownership, pawn serialization and capture/release between player saves.
 5. Complete host recovery and run integration tests with two real RimWorld 1.6 clients on a LAN.
 
-See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md, Docs/LAN-ARCHITECTURE.md and Docs/LAN-DISCOVERY.md.
+See Docs/SESSION-IMPLEMENTATION.md, Docs/PROTOCOL-V1.md, Docs/LAN-ARCHITECTURE.md, Docs/LAN-DISCOVERY.md and Docs/HOST-CONNECTION-MONITOR.md.
 
 
 ## Builds and releases
