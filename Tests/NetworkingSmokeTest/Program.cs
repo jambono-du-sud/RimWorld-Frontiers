@@ -29,7 +29,7 @@ internal static class Program
             await first.ConnectAsync("127.0.0.1", port, timeout.Token);
             await second.ConnectAsync("127.0.0.1", port, timeout.Token);
 
-            await WaitForConnectedPeers(host, 2, timeout.Token);
+            List<int> connectedPeerIds = await WaitForConnectedPeers(host, 2, timeout.Token);
             await first.SendAsync("client-one:bonjour-équipe", timeout.Token);
             int firstPeerId = await WaitForHostPayload(host, "client-one:bonjour-équipe", timeout.Token);
             await second.SendAsync("client-two:hello", timeout.Token);
@@ -53,7 +53,11 @@ internal static class Program
             await reconnect.SendAsync("client-one-reconnected:ok", timeout.Token);
             await WaitForHostPayload(host, "client-one-reconnected:ok", timeout.Token);
 
-            Console.WriteLine("PASS: deux clients simultanés, messages entrants, envoi ciblé, broadcast, déconnexion et reconnexion.");
+            if (!host.DisconnectPeer(connectedPeerIds[1]))
+                throw new InvalidOperationException("Host could not close a selected peer.");
+            await WaitForDisconnectedPeer(host, connectedPeerIds[1], timeout.Token);
+
+            Console.WriteLine("PASS: découverte multicast locale, adresses distantes, deux clients, messages ciblés, broadcast, déconnexion, reconnexion et fermeture d'un pair.");
             return 0;
         }
         catch (Exception ex)
@@ -123,7 +127,11 @@ internal static class Program
         {
             HostMessage message;
             while (host.TryDequeue(out message))
+            {
+                if (message.Connected && string.IsNullOrWhiteSpace(message.RemoteAddress))
+                    throw new InvalidOperationException("Host connection event did not include the remote endpoint.");
                 if (message.Connected && !ids.Contains(message.PeerId)) ids.Add(message.PeerId);
+            }
             if (ids.Count < count) await Task.Delay(10, token);
         }
         if (ids.Count != count) throw new TimeoutException("Timed out waiting for " + count + " connected peer(s).");
