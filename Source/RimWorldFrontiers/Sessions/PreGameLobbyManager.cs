@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Runtime.Serialization;
@@ -104,6 +105,7 @@ namespace RimWorldFrontiers.Sessions
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
         private readonly Dictionary<int,LobbyConnectionEvent> peerEvents = new Dictionary<int,LobbyConnectionEvent>();
         private readonly List<LobbyConnectionEvent> connectionEvents = new List<LobbyConnectionEvent>();
+        private readonly ConcurrentQueue<string> asyncErrors = new ConcurrentQueue<string>();
         private readonly List<LobbyMember> members = new List<LobbyMember>();
         private HostServer host;
         private LanClient client;
@@ -225,9 +227,9 @@ namespace RimWorldFrontiers.Sessions
             LanClient next=new LanClient(); client=next;
             try
             {
-                await next.ConnectAsync(hostAddress.Trim(),port,lifetime.Token).ConfigureAwait(false);
+                await next.ConnectAsync(hostAddress.Trim(),port,lifetime.Token);
                 string json=Encode(new LobbyPacket { Type="hello", SessionId=sessionId, PlayerId=playerId, Token=token, PlayerName=Normalize(playerName) });
-                await next.SendAsync(json,lifetime.Token).ConfigureAwait(false);
+                await next.SendAsync(json,lifetime.Token);
             }
             catch(Exception ex) { next.Dispose(); client=null; connecting=false; error=ex.Message; throw; }
         }
@@ -477,7 +479,7 @@ namespace RimWorldFrontiers.Sessions
                 try
                 {
                     LobbyPacket p=Decode(payload);
-                    if(p.Type=="reject") { connecting=false; connected=false; error=p.Error; }
+                    if(p.Type=="reject") { client.Dispose(); client=null; connecting=false; connected=false; error=string.IsNullOrEmpty(p.Error)?"Connexion refusée par l’hôte.":p.Error; }
                     else if(p.Type=="welcome")
                     {
                         sessionId=p.SessionId; playerId=p.PlayerId; token=p.Token;
@@ -495,6 +497,8 @@ namespace RimWorldFrontiers.Sessions
                 }
                 catch(Exception ex) { error=ex.Message; }
             }
+            string asyncError;
+            while(asyncErrors.TryDequeue(out asyncError)) error=asyncError;
             if(client!=null && client.HasDisconnected)
             {
                 client.Dispose(); client=null; connecting=false; connected=false;
@@ -551,7 +555,9 @@ namespace RimWorldFrontiers.Sessions
         private void UpdateDiscoveryBeacon()
         {
             if (discovery == null || !isHost || !connected) return;
-            discovery.UpdateHost(sessionId, Normalize(playerName), colonyName, port, members.Count, locked);
+            int connectedCount=0;
+            for(int i=0;i<members.Count;i++) if(members[i].Connected) connectedCount++;
+            discovery.UpdateHost(sessionId, Normalize(playerName), colonyName, port, connectedCount, locked);
         }
         private void BroadcastSnapshot()
         {
@@ -563,7 +569,7 @@ namespace RimWorldFrontiers.Sessions
             foreach(int peer in new List<int>(peerPlayers.Keys)) SendRaw(peer,json);
         }
         private void SendHost(int peer,LobbyPacket p) { SendRaw(peer,Encode(p)); }
-        private void SendClient(LobbyPacket p) { LanClient current=client; if(current==null) return; Task.Run(async delegate { try { await current.SendAsync(Encode(p),lifetime.Token).ConfigureAwait(false); } catch(Exception ex) { error=ex.Message; } }); }
+        private void SendClient(LobbyPacket p) { LanClient current=client; if(current==null) return; Task.Run(async delegate { try { await current.SendAsync(Encode(p),lifetime.Token).ConfigureAwait(false); } catch(Exception ex) { asyncErrors.Enqueue(ex.Message); } }); }
         private void SendRaw(int peer,string json)
         {
             HostServer current=host; if(current==null) return;
