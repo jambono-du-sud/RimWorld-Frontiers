@@ -349,7 +349,7 @@ namespace RimWorldFrontiers.Sessions
                 if(hm.Disconnected)
                 {
                     LobbyConnectionEvent attempt;
-                    if(peerEvents.TryGetValue(hm.PeerId, out attempt) && !attempt.Authenticated)
+                    if(peerEvents.TryGetValue(hm.PeerId, out attempt) && !attempt.Authenticated && attempt.State!="Refusé" && attempt.State!="Identification expirée")
                     {
                         attempt.State = "Déconnecté avant identification";
                         attempt.Detail = "Le client a fermé la connexion avant d'envoyer son identité.";
@@ -369,6 +369,7 @@ namespace RimWorldFrontiers.Sessions
                         }
                         BroadcastSnapshot();
                     }
+                    peerEvents.Remove(hm.PeerId);
                     continue;
                 }
 
