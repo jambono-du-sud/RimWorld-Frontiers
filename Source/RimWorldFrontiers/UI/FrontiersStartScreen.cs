@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using HarmonyLib;
 using RimWorld;
@@ -52,6 +53,7 @@ namespace RimWorldFrontiers
         private string colonyName, emblem, colonyColor, motto;
         private bool profileInitialized;
         private Vector2 scroll;
+        private Vector2 lobbyScroll;
         public Dialog_FrontiersLobby()
         {
             forcePause=true; doCloseX=true; absorbInputAroundWindow=true; closeOnClickedOutside=false; draggable=true; layer=WindowLayer.Dialog;
@@ -95,6 +97,37 @@ namespace RimWorldFrontiers
                     catch(Exception ex) { feedback=ex.Message; }
                 }
                 y+=38;
+                Widgets.Label(new Rect(0,y,rect.width,24),"Sessions détectées sur le réseau local :"); y+=26;
+                IList<DiscoveredLobby> lobbies=l.DiscoveredLobbies;
+                Rect lobbyArea=new Rect(0,y,rect.width,145);
+                Rect lobbyView=new Rect(0,0,lobbyArea.width-16,Math.Max(145,lobbies.Count*48));
+                Widgets.BeginScrollView(lobbyArea,ref lobbyScroll,lobbyView);
+                float lobbyY=0f;
+                foreach(DiscoveredLobby lobby in lobbies)
+                {
+                    string state=lobby.Locked ? "VERROUILLÉ" : "OUVERT";
+                    Widgets.Label(new Rect(6,lobbyY,lobbyView.width-150,22),
+                        lobby.HostName+" — "+lobby.ColonyName+" ("+lobby.PlayerCount+" joueur(s), "+state+")");
+                    Widgets.Label(new Rect(16,lobbyY+21,lobbyView.width-160,20),
+                        lobby.Address+":"+lobby.Port);
+                    if(Widgets.ButtonText(new Rect(lobbyView.width-132,lobbyY+4,124,32),"Rejoindre"))
+                    {
+                        try
+                        {
+                            l.PlayerName=name;
+                            Task join=l.JoinDiscoveredLobbyAsync(lobby);
+                            join.ContinueWith(x=>{if(x.IsFaulted) Log.Warning("[Frontiers] LAN join: "+x.Exception.GetBaseException().Message);});
+                            feedback="Connexion à "+lobby.HostName+"...";
+                        }
+                        catch(Exception ex) { feedback=ex.Message; }
+                    }
+                    lobbyY+=48;
+                }
+                Widgets.EndScrollView();
+                if(lobbies.Count==0)
+                    Widgets.Label(new Rect(0,y+4,rect.width,24),
+                        string.IsNullOrEmpty(l.DiscoveryError) ? "Recherche automatique en cours… vérifie que l'hôte a créé sa session." : l.DiscoveryError);
+                y+=151;
             }
             else
             {
