@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using RimWorldFrontiers.Networking;
+using RimWorldFrontiers.Sessions;
 
 internal static class Program
 {
@@ -18,6 +19,7 @@ internal static class Program
         LanClient reconnect = null;
         try
         {
+            await VerifyLanDiscoveryAsync();
             int port = ReservePort();
             host = new HostServer(IPAddress.Loopback, port);
             host.Start();
@@ -66,6 +68,41 @@ internal static class Program
             if (reconnect != null) reconnect.Dispose();
             if (host != null) host.Dispose();
             timeout.Dispose();
+        }
+    }
+
+    private static async Task VerifyLanDiscoveryAsync()
+    {
+        LanLobbyDiscovery hostDiscovery = null;
+        LanLobbyDiscovery clientDiscovery = null;
+        try
+        {
+            hostDiscovery = new LanLobbyDiscovery();
+            clientDiscovery = new LanLobbyDiscovery();
+            string sessionId = "discovery-" + Guid.NewGuid().ToString("N");
+            hostDiscovery.UpdateHost(sessionId, "SmokeHost", "SmokeColony", 27855, 1, false);
+
+            Stopwatch timer = Stopwatch.StartNew();
+            while (timer.Elapsed < TimeSpan.FromSeconds(6))
+            {
+                foreach (DiscoveredLobby lobby in clientDiscovery.GetLobbies())
+                {
+                    if (lobby.SessionId != sessionId) continue;
+                    AssertEqual("SmokeHost", lobby.HostName, "LAN discovery host name");
+                    AssertEqual("SmokeColony", lobby.ColonyName, "LAN discovery colony name");
+                    if (lobby.Port != 27855 || lobby.PlayerCount != 1)
+                        throw new InvalidOperationException("LAN discovery returned incorrect lobby metadata.");
+                    Console.WriteLine("PASS: annonce multicast LAN détectée par un second client local.");
+                    return;
+                }
+                await Task.Delay(100);
+            }
+            throw new TimeoutException("Second local discovery client did not receive the LAN lobby beacon.");
+        }
+        finally
+        {
+            if (hostDiscovery != null) hostDiscovery.Dispose();
+            if (clientDiscovery != null) clientDiscovery.Dispose();
         }
     }
 
