@@ -111,19 +111,19 @@ namespace RimWorldFrontiers.Sessions
         {
             try { discovery = new LanLobbyDiscovery(); }
             catch (Exception ex) { discoveryError = "Découverte LAN indisponible : " + ex.Message; }
-            playerId = PlayerPrefs.GetString(IdKey, "");
-            token = PlayerPrefs.GetString(TokenKey, "");
-            playerName = PlayerPrefs.GetString(NameKey, "Player");
-            colonyName = PlayerPrefs.GetString(ColonyKey, "Nouvelle colonie");
-            emblem = PlayerPrefs.GetString(EmblemKey, "[+]");
-            colonyColor = PlayerPrefs.GetString(ColorKey, "Bleu");
-            motto = PlayerPrefs.GetString(MottoKey, "Vers un nouvel horizon");
-            ready = PlayerPrefs.GetInt(ReadyKey, 0) == 1;
-            hostAddress = PlayerPrefs.GetString(AddressKey, "127.0.0.1");
-            port = PlayerPrefs.GetInt(PortKey, 27855);
-            sessionId = PlayerPrefs.GetString(SessionKey, "");
-            locked = PlayerPrefs.GetInt(LockedKey, 0) == 1;
-            string savedRoster = PlayerPrefs.GetString(RosterKey, "");
+            playerId = ReadStringSetting(IdKey, "Frontiers.Lobby.PlayerId", "");
+            token = ReadStringSetting(TokenKey, "Frontiers.Lobby.Token", "");
+            playerName = ReadStringSetting(NameKey, "Frontiers.Lobby.Name", "Player");
+            colonyName = ReadStringSetting(ColonyKey, "Frontiers.Lobby.Colony", "Nouvelle colonie");
+            emblem = ReadStringSetting(EmblemKey, "Frontiers.Lobby.Emblem", "[+]");
+            colonyColor = ReadStringSetting(ColorKey, "Frontiers.Lobby.Color", "Bleu");
+            motto = ReadStringSetting(MottoKey, "Frontiers.Lobby.Motto", "Vers un nouvel horizon");
+            ready = ReadIntSetting(ReadyKey, "Frontiers.Lobby.Ready", 0) == 1;
+            hostAddress = ReadStringSetting(AddressKey, "Frontiers.Lobby.Address", "127.0.0.1");
+            port = ReadIntSetting(PortKey, "Frontiers.Lobby.Port", 27855);
+            sessionId = ReadStringSetting(SessionKey, "Frontiers.Lobby.Session", "");
+            locked = ReadIntSetting(LockedKey, "Frontiers.Lobby.Locked", 0) == 1;
+            string savedRoster = ReadStringSetting(RosterKey, "Frontiers.Lobby.Roster", "");
             if (!string.IsNullOrEmpty(savedRoster))
             {
                 try { LobbyPacket saved = Decode(savedRoster); if (saved.Members != null) members.AddRange(saved.Members); }
@@ -269,7 +269,44 @@ namespace RimWorldFrontiers.Sessions
         private void EnsureIdle() { if(connected || connecting) throw new InvalidOperationException("Quittez la session actuelle avant d'en rejoindre une autre."); }
         private static string Normalize(string s) { s=(s??"").Trim(); if(s.Length<1 || s.Length>24) throw new ArgumentException("Le nom doit contenir de 1 à 24 caractères."); return s; }
         private LobbyMember Find(string id) { return members.Find(m=>m.PlayerId==id); }
-        private static string StoredToken(string id) { return PlayerPrefs.GetString(TokenKey+"."+id,""); }
+        private static string ReadStringSetting(string key, string legacyKey, string fallback)
+        {
+            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key, fallback);
+            if (LocalInstanceSlot.Slot == 0 && PlayerPrefs.HasKey(legacyKey))
+            {
+                string legacy = PlayerPrefs.GetString(legacyKey, fallback);
+                PlayerPrefs.SetString(key, legacy);
+                return legacy;
+            }
+            return fallback;
+        }
+        private static int ReadIntSetting(string key, string legacyKey, int fallback)
+        {
+            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetInt(key, fallback);
+            if (LocalInstanceSlot.Slot == 0 && PlayerPrefs.HasKey(legacyKey))
+            {
+                int legacy = PlayerPrefs.GetInt(legacyKey, fallback);
+                PlayerPrefs.SetInt(key, legacy);
+                return legacy;
+            }
+            return fallback;
+        }
+        private static string StoredToken(string id)
+        {
+            string key = TokenKey + "." + id;
+            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key, "");
+            if (LocalInstanceSlot.Slot == 0)
+            {
+                string legacyKey = "Frontiers.Lobby.Token." + id;
+                if (PlayerPrefs.HasKey(legacyKey))
+                {
+                    string legacy = PlayerPrefs.GetString(legacyKey, "");
+                    PlayerPrefs.SetString(key, legacy);
+                    return legacy;
+                }
+            }
+            return "";
+        }
         private static void StoreToken(string id,string value) { PlayerPrefs.SetString(TokenKey+"."+id,value??""); PlayerPrefs.Save(); }
 
         public void Pump()
