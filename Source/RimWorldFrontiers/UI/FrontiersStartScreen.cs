@@ -147,20 +147,21 @@ namespace RimWorldFrontiers
                 {
                     Widgets.Label(new Rect(0,y,rect.width,24),"SUPERVISION HÔTE — CONNEXIONS EN DIRECT"); y+=25;
                     IList<LobbyConnectionEvent> events=l.ConnectionEvents;
-                    Rect eventArea=new Rect(0,y,rect.width,112);
-                    Rect eventView=new Rect(0,0,eventArea.width-16,Math.Max(112,events.Count*28));
+                    Rect eventArea=new Rect(0,y,rect.width,120);
+                    Rect eventView=new Rect(0,0,eventArea.width-16,Math.Max(120,events.Count*40));
                     Widgets.BeginScrollView(eventArea,ref connectionScroll,eventView);
                     float eventY=0f;
                     foreach(LobbyConnectionEvent ev in events)
                     {
                         string identity=string.IsNullOrEmpty(ev.PlayerName) ? "Identité inconnue" : ev.PlayerName+" ["+(string.IsNullOrEmpty(ev.PlayerId)?"?":ev.PlayerId.Substring(0,Math.Min(8,ev.PlayerId.Length)))+"]";
-                        Widgets.Label(new Rect(6,eventY,eventView.width-12,26),
-                            ev.Timestamp.ToString("HH:mm:ss")+"  "+ev.State+"  •  "+ev.RemoteEndpoint+"  •  "+identity+"  —  "+ev.Detail);
-                        eventY+=28;
+                        Widgets.Label(new Rect(6,eventY,eventView.width-12,20),
+                            ev.Timestamp.ToString("HH:mm:ss")+"  "+ev.State+"  •  "+ev.RemoteEndpoint+"  •  "+identity);
+                        Widgets.Label(new Rect(18,eventY+19,eventView.width-24,20),ev.Detail);
+                        eventY+=40;
                     }
                     Widgets.EndScrollView();
-                    if(events.Count==0) Widgets.Label(new Rect(8,y+28,rect.width-16,24),"Aucune tentative pour le moment. Le serveur écoute sur le port TCP "+l.Port+".");
-                    y+=118;
+                    if(events.Count==0) Widgets.Label(new Rect(8,y+30,rect.width-16,24),"Aucune tentative pour le moment. Le serveur écoute sur le port TCP "+l.Port+".");
+                    y+=126;
                 }
                 Widgets.Label(new Rect(0,y,rect.width,24),"Équipe : "+l.ConnectedPlayerCount+" connecté(s) / 2 joueurs minimum"); y+=30;
                 Rect area=new Rect(0,y,rect.width,145);
