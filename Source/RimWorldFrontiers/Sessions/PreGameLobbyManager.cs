@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Diagnostics;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -47,22 +46,48 @@ namespace RimWorldFrontiers.Sessions
     // Persistent process-level service: available before RimWorld creates a Game/World.
     public sealed class PreGameLobbyManager
     {
-        // Unity PlayerPrefs are shared by two RimWorld processes on the same PC.
-        // Scope identity/token keys to the process to prevent duplicate local players.
-        private static readonly string InstanceSuffix = Process.GetCurrentProcess().Id.ToString();
-        private static readonly string IdKey = "Frontiers.Lobby.PlayerId." + InstanceSuffix;
-        private static readonly string TokenKey = "Frontiers.Lobby.Token." + InstanceSuffix;
-        private const string NameKey = "Frontiers.Lobby.Name";
-        private const string SessionKey = "Frontiers.Lobby.Session";
-        private const string RosterKey = "Frontiers.Lobby.Roster";
-        private const string LockedKey = "Frontiers.Lobby.Locked";
-        private const string AddressKey = "Frontiers.Lobby.Address";
-        private const string PortKey = "Frontiers.Lobby.Port";
-        private const string ColonyKey = "Frontiers.Lobby.Colony";
-        private const string EmblemKey = "Frontiers.Lobby.Emblem";
-        private const string ColorKey = "Frontiers.Lobby.Color";
-        private const string MottoKey = "Frontiers.Lobby.Motto";
-        private const string ReadyKey = "Frontiers.Lobby.Ready";
+        // Unity PlayerPrefs are shared by all RimWorld processes. A named mutex
+        // allocates one stable slot per concurrently running game process; the slot
+        // is reused after restart, preserving that instance's reconnect identity.
+        private static readonly string InstanceSuffix = "." + LocalInstanceSlot.Slot;
+        private static readonly string IdKey = "Frontiers.Lobby.PlayerId" + InstanceSuffix;
+        private static readonly string TokenKey = "Frontiers.Lobby.Token" + InstanceSuffix;
+        private static readonly string NameKey = "Frontiers.Lobby.Name" + InstanceSuffix;
+        private static readonly string SessionKey = "Frontiers.Lobby.Session" + InstanceSuffix;
+        private static readonly string RosterKey = "Frontiers.Lobby.Roster" + InstanceSuffix;
+        private static readonly string LockedKey = "Frontiers.Lobby.Locked" + InstanceSuffix;
+        private static readonly string AddressKey = "Frontiers.Lobby.Address" + InstanceSuffix;
+        private static readonly string PortKey = "Frontiers.Lobby.Port" + InstanceSuffix;
+        private static readonly string ColonyKey = "Frontiers.Lobby.Colony" + InstanceSuffix;
+        private static readonly string EmblemKey = "Frontiers.Lobby.Emblem" + InstanceSuffix;
+        private static readonly string ColorKey = "Frontiers.Lobby.Color" + InstanceSuffix;
+        private static readonly string MottoKey = "Frontiers.Lobby.Motto" + InstanceSuffix;
+        private static readonly string ReadyKey = "Frontiers.Lobby.Ready" + InstanceSuffix;
+
+        private static class LocalInstanceSlot
+        {
+            public static readonly Mutex HeldMutex;
+            public static readonly int Slot;
+
+            static LocalInstanceSlot()
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    Mutex candidate = new Mutex(false, @"Local\\RimWorldFrontiers.InstanceSlot." + i);
+                    bool acquired = false;
+                    try { acquired = candidate.WaitOne(0); }
+                    catch (AbandonedMutexException) { acquired = true; }
+                    if (acquired)
+                    {
+                        HeldMutex = candidate;
+                        Slot = i;
+                        return;
+                    }
+                    candidate.Dispose();
+                }
+                throw new InvalidOperationException("Trop d'instances RimWorld Frontiers sont déjà ouvertes (maximum : 16).");
+            }
+        }
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
         private readonly List<LobbyMember> members = new List<LobbyMember>();
