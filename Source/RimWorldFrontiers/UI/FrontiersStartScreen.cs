@@ -67,7 +67,7 @@ namespace RimWorldFrontiers
             motto=PreGameLobbyManager.Instance.Motto;
             profileInitialized=true;
         }
-        public override Vector2 InitialSize { get { return new Vector2(700f,820f); } }
+        public override Vector2 InitialSize { get { return new Vector2(700f,760f); } }
         public override void DoWindowContents(Rect rect)
         {
             PreGameLobbyManager l=PreGameLobbyManager.Instance; l.Pump();
