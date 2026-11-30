@@ -422,13 +422,13 @@ namespace RimWorldFrontiers.Sessions
                         RejectPeer(hm.PeerId,connection,"Cette connexion est déjà identifiée.");
                         continue;
                     }
+                    bool duplicatePlayer=false;
                     foreach(KeyValuePair<int,string> active in peerPlayers)
+                        if(active.Value==p.PlayerId) { duplicatePlayer=true; break; }
+                    if(duplicatePlayer)
                     {
-                        if(active.Value==p.PlayerId)
-                        {
-                            RejectPeer(hm.PeerId,connection,"Ce joueur est déjà connecté depuis une autre instance.");
-                            goto NextHostMessage;
-                        }
+                        RejectPeer(hm.PeerId,connection,"Ce joueur est déjà connecté depuis une autre instance.");
+                        continue;
                     }
 
                     LobbyMember m=Find(p.PlayerId);
@@ -471,7 +471,6 @@ namespace RimWorldFrontiers.Sessions
                     RejectPeer(hm.PeerId,connection,"Erreur de protocole : "+ex.Message);
                     error=ex.Message;
                 }
-                NextHostMessage:;
             }
 
             string payload;
@@ -544,13 +543,14 @@ namespace RimWorldFrontiers.Sessions
                 attempt.Detail=reason;
                 attempt.Timestamp=DateTime.Now;
             }
+            HostServer current=host;
+            if(current==null) return;
             try { SendHost(peerId,new LobbyPacket{Type="reject",Error=reason}); } catch { }
             Task.Run(async delegate
             {
                 try { await Task.Delay(750).ConfigureAwait(false); }
                 catch { }
-                HostServer current=host;
-                if(current!=null) current.DisconnectPeer(peerId);
+                current.DisconnectPeer(peerId);
             });
         }
         private void UpdateDiscoveryBeacon()
