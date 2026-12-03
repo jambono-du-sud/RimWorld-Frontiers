@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <WorldObjectDef>
+    <defName>Frontiers_RemoteCaravan</defName>
+    <label>caravane distante</label>
+    <description>Représentation synchronisée d'une caravane appartenant à un autre joueur Frontiers.</description>
+    <worldObjectClass>RimWorldFrontiers.Sessions.RemoteCaravanMarker</worldObjectClass>
+    <canHaveFaction>false</canHaveFaction>
+    <saved>true</saved>
+    <selectable>true</selectable>
+    <texture>World/WorldObjects/Caravan</texture>
+    <expandingIcon>false</expandingIcon>
+  </WorldObjectDef>
+</Defs>

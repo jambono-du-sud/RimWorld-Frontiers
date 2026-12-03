@@ -49,6 +49,8 @@ namespace RimWorldFrontiers
     public sealed class Dialog_FrontiersLobby : Window
     {
         private string name, address="127.0.0.1", port="27855", feedback;
+        private string colonyName, emblem, colonyColor, motto;
+        private bool profileInitialized;
         private Vector2 scroll;
         public Dialog_FrontiersLobby()
         {
@@ -56,8 +58,13 @@ namespace RimWorldFrontiers
             name=PreGameLobbyManager.Instance.PlayerName;
             address=PreGameLobbyManager.Instance.HostAddress;
             port=PreGameLobbyManager.Instance.Port.ToString();
+            colonyName=PreGameLobbyManager.Instance.ColonyName;
+            emblem=PreGameLobbyManager.Instance.Emblem;
+            colonyColor=PreGameLobbyManager.Instance.ColonyColor;
+            motto=PreGameLobbyManager.Instance.Motto;
+            profileInitialized=true;
         }
-        public override Vector2 InitialSize { get { return new Vector2(650f,570f); } }
+        public override Vector2 InitialSize { get { return new Vector2(700f,760f); } }
         public override void DoWindowContents(Rect rect)
         {
             PreGameLobbyManager l=PreGameLobbyManager.Instance; l.Pump();
@@ -93,25 +100,40 @@ namespace RimWorldFrontiers
             {
                 Widgets.Label(new Rect(0,y,rect.width,26),"Session : "+l.SessionId); y+=28;
                 Widgets.Label(new Rect(0,y,rect.width,26),"État : "+l.Status); y+=28;
+                if(!profileInitialized) { colonyName=l.ColonyName; emblem=l.Emblem; colonyColor=l.ColonyColor; motto=l.Motto; profileInitialized=true; }
+                Widgets.Label(new Rect(0,y,90,26),"Colonie"); colonyName=Widgets.TextField(new Rect(95,y,230,26),colonyName);
+                Widgets.Label(new Rect(340,y,55,26),"Devise"); motto=Widgets.TextField(new Rect(400,y,rect.width-405,26),motto); y+=32;
+                Widgets.Label(new Rect(0,y,90,26),"Emblème"); emblem=Widgets.TextField(new Rect(95,y,75,26),emblem);
+                if(Widgets.ButtonText(new Rect(180,y,105,26),"Changer")) { string[] marks={"[+]","[*]","[~]","[!]","[=]"}; int ix=Array.IndexOf(marks,emblem); emblem=marks[(ix+1+marks.Length)%marks.Length]; }
+                Widgets.Label(new Rect(300,y,55,26),"Couleur");
+                if(Widgets.ButtonText(new Rect(360,y,100,26),colonyColor)) { string[] colors={"Bleu","Rouge","Vert","Or","Violet","Blanc"}; int ix=Array.IndexOf(colors,colonyColor); colonyColor=colors[(ix+1+colors.Length)%colors.Length]; }
+                if(Widgets.ButtonText(new Rect(470,y,150,26),"Appliquer identité")) { try { l.SetColonyProfile(colonyName,emblem,colonyColor,motto); feedback="Identité de colonie diffusée au groupe."; } catch(Exception ex) { feedback=ex.Message; } }
+                y+=34;
                 Widgets.Label(new Rect(0,y,rect.width,24),"Équipe : "+l.ConnectedPlayerCount+" connecté(s) / 2 joueurs minimum"); y+=30;
-                Rect area=new Rect(0,y,rect.width,270);
-                Rect view=new Rect(0,0,area.width-16,Math.Max(270,l.Members.Count*32));
+                Rect area=new Rect(0,y,rect.width,190);
+                Rect view=new Rect(0,0,area.width-16,Math.Max(190,l.Members.Count*62));
                 Widgets.BeginScrollView(area,ref scroll,view);
                 float row=0;
                 foreach(LobbyMember m in l.Members)
                 {
-                    Widgets.Label(new Rect(8,row,view.width-16,28),(m.IsHost?"★ HÔTE  ":"COLON  ")+m.PlayerName+" — "+(m.Connected?"EN LIGNE":"EN ATTENTE"));
-                    row+=32;
+                    Widgets.Label(new Rect(8,row,view.width-16,24),(m.IsHost?"★ HÔTE  ":"COLON  ")+m.PlayerName+" — "+(m.Connected?"EN LIGNE":"EN ATTENTE")+" — "+(m.Ready?"PRÊT":"PAS PRÊT")); row+=22;
+                    Widgets.Label(new Rect(18,row,view.width-26,22),(m.Emblem??"[+]")+" "+(m.ColonyName??"Nouvelle colonie")+" • "+(m.Color??"Bleu")); row+=20;
+                    Widgets.Label(new Rect(28,row,view.width-36,20),"« "+(m.Motto??"")+" »"); row+=20;
                 }
-                Widgets.EndScrollView(); y+=280;
+                Widgets.EndScrollView(); y+=200;
                 if(l.IsHost && !l.IsLocked && l.HasMinimumPlayers && Widgets.ButtonText(new Rect(0,y,250,36),"Verrouiller l'équipe"))
                 {
                     try { l.LockRoster(); feedback="Roster figé. Les nouveaux joueurs ne pourront plus rejoindre ce monde."; }
                     catch(Exception ex) { feedback=ex.Message; }
                 }
                 if(l.IsHost && !l.IsLocked && !l.HasMinimumPlayers) Widgets.Label(new Rect(0,y,rect.width,30),"En attente d'au moins un autre joueur pour lancer l'expédition.");
-                if(l.CanLoadWorld) Widgets.Label(new Rect(265,y,rect.width-265,36),"Équipe complète : vous pouvez créer le monde.");
-                y+=44;
+                if(l.IsLocked)
+                {
+                    if(Widgets.ButtonText(new Rect(0,y,250,36),l.IsReady?"Annuler ma préparation":"Je suis prêt à partir")) { try { l.SetReady(!l.IsReady); feedback=l.IsReady?"Vous êtes prêt.":"Préparation annulée."; } catch(Exception ex) { feedback=ex.Message; } }
+                    Widgets.Label(new Rect(265,y,rect.width-265,36),"Prêts : "+l.ReadyPlayerCount+"/"+l.Members.Count);
+                }
+                if(l.CanLoadWorld) Widgets.Label(new Rect(0,y+38,rect.width,28),"Toute l'équipe est prête : vous pouvez créer le monde.");
+                y+=78;
                 if(Widgets.ButtonText(new Rect(0,y,180,34),"Quitter le lobby")) { l.Disconnect(); feedback="Déconnecté."; }
                 y+=40;
             }
