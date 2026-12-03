@@ -8,6 +8,13 @@ using Verse;
 namespace RimWorldFrontiers.Networking
 {
     [DataContract]
+    public sealed class SessionPausePayload
+    {
+        [DataMember(Order = 1)] public string PlayerName;
+        [DataMember(Order = 2)] public int RemainingSeconds;
+    }
+
+    [DataContract]
     public sealed class ColonyPresence : IExposable
     {
         [DataMember(Order = 1)] public string PlayerId;

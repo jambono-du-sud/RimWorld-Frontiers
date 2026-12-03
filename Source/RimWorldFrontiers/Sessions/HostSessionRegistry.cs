@@ -43,6 +43,24 @@ namespace RimWorldFrontiers.Sessions
             return new List<SessionPlayer>(retainedPlayersByToken.Values).AsReadOnly();
         }
 
+        public IList<SessionPlayer> GetConnectedPlayers()
+        {
+            return new List<SessionPlayer>(playersByPeer.Values).AsReadOnly();
+        }
+
+        public bool AreAllPlayersConnected()
+        {
+            if (playersByPeer.Count != retainedPlayersByToken.Count) return false;
+            foreach (SessionPlayer retained in retainedPlayersByToken.Values)
+            {
+                bool found = false;
+                foreach (SessionPlayer active in playersByPeer.Values)
+                    if (active.PlayerId == retained.PlayerId) { found = true; break; }
+                if (!found) return false;
+            }
+            return true;
+        }
+
         public void OnPeerConnected(int peerId)
         {
             if (peerId <= 0) throw new ArgumentOutOfRangeException(nameof(peerId));

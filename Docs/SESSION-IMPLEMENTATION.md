@@ -88,3 +88,8 @@ Colony heartbeats now include the current map's free-colonist count. The value i
 included in world snapshots and displayed beside each remote colony in the Frontiers
 tab. This is a presence statistic only: pawn identities, needs, health, jobs and
 simulation are not synchronized by this field.
+
+
+## Global disconnect pause
+
+The active LAN session now enters a five-minute pause when a registered peer disconnects. The host broadcasts the disconnected player's name and countdown; clients show a persistent wait/leave dialog and continue pumping the network while the simulation is paused. Clients retry the saved host address automatically. The host resumes only after all retained player identities have reconnected. At timeout the mod attempts to save `Frontiers-Reconnect` and shuts down the active session. Host-process crashes cannot execute a final save; clients retain their local saves and wait for the host to restart from its last save.
