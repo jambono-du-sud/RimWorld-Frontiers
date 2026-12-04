@@ -13,7 +13,7 @@ namespace RimWorldFrontiers
     {
         public FrontiersMod(ModContentPack content) : base(content)
         {
-            new Harmony("jambono.rimworld.frontiers.startscreen").PatchAll();
+            new Harmony("jambono.rimworld.frontiers.startscreen").PatchAll(typeof(FrontiersMod).Assembly);
             FrontiersStartScreenPatch.InstallLoadGates();
         }
     }
