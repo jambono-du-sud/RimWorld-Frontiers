@@ -60,9 +60,9 @@ namespace RimWorldFrontiers.Sessions
     // Persistent process-level service: available before RimWorld creates a Game/World.
     public sealed class PreGameLobbyManager
     {
-        // Unity PlayerPrefs are shared by all RimWorld processes. A named mutex
-        // allocates one stable slot per concurrently running game process; the slot
-        // is reused after restart, preserving that instance's reconnect identity.
+        // A named mutex allocates one stable slot per concurrently running game process.
+        // Each slot has its own user-local settings file, preserving reconnect identity
+        // without relying on Unity PlayerPrefs (not exposed by RimWorld 1.7 RimRef).
         private static readonly string InstanceSuffix = "." + LocalInstanceSlot.Slot;
         private static readonly string IdKey = "Frontiers.Lobby.PlayerId" + InstanceSuffix;
         private static readonly string TokenKey = "Frontiers.Lobby.Token" + InstanceSuffix;
