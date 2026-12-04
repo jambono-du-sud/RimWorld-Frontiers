@@ -8,6 +8,7 @@
 - Use the explicit `PatchAll(Assembly)` overload; Harmony 3 deprecates the parameterless overload.
 - Use the .NET 10 SDK. RimWorld 1.7 runs on Waylith and no longer uses the .NET Framework 4.7.2 target from 1.6.
 - Do not package RimWorld or Waylith runtime assemblies with the mod.
+- Lobby identity and preferences are persisted in per-instance user-local files; RimWorld 1.7 RimRef does not expose Unity PlayerPrefs.
 
 ## One-command local checks
 
