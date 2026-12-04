@@ -4,6 +4,8 @@
 
 - Target framework: `net10.0`.
 - Game reference assemblies: `Krafs.Rimworld.Ref` version `1.7.*-*` (includes the current 1.7 prerelease/stable reference package).
+- Harmony API: `Lib.Harmony` 3.0.0-rc.10 at compile time; the runtime assembly is supplied by RimWorld and is not packaged with the mod.
+- Use the explicit `PatchAll(Assembly)` overload; Harmony 3 deprecates the parameterless overload.
 - Use the .NET 10 SDK. RimWorld 1.7 runs on Waylith and no longer uses the .NET Framework 4.7.2 target from 1.6.
 - Do not package RimWorld or Waylith runtime assemblies with the mod.
 
