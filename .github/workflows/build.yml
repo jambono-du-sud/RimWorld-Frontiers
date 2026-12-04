@@ -19,22 +19,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Setup .NET
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Validate XML definitions and About metadata
         shell: pwsh
         run: |
           [xml]$about = Get-Content About/About.xml -Raw
           if (-not $about.ModMetaData.name) { throw "About.xml is missing ModMetaData.name" }
+          if ($about.ModMetaData.supportedVersions.li -notcontains "1.7") { throw "About.xml does not declare RimWorld 1.7 support" }
           Get-ChildItem Defs -Recurse -Filter *.xml | ForEach-Object { [xml](Get-Content $_.FullName -Raw) | Out-Null }
           Write-Host "Validated About.xml and all Defs XML files."
       - name: Test LAN transport with two independent clients
         run: dotnet run --project Tests/NetworkingSmokeTest/NetworkingSmokeTest.csproj --configuration Release
-      - name: Restore RimWorld mod
+      - name: Restore RimWorld 1.7 mod
         run: dotnet restore Source/RimWorldFrontiers/RimWorldFrontiers.csproj
-      - name: Build RimWorld 1.6 mod
+      - name: Build RimWorld 1.7 mod
         run: dotnet build Source/RimWorldFrontiers/RimWorldFrontiers.csproj --configuration Release --no-restore
       - name: Verify assembly output
         shell: pwsh
@@ -47,12 +48,12 @@ jobs:
           Copy-Item About package/RimWorldFrontiers/About -Recurse
           Copy-Item Defs package/RimWorldFrontiers/Defs -Recurse
           Copy-Item Assemblies package/RimWorldFrontiers/Assemblies -Recurse
-          Compress-Archive -Path package/RimWorldFrontiers -DestinationPath RimWorldFrontiers-1.6.zip -Force
-          if (-not (Test-Path RimWorldFrontiers-1.6.zip)) { throw "Package archive was not created" }
+          Compress-Archive -Path package/RimWorldFrontiers -DestinationPath RimWorldFrontiers-1.7.zip -Force
+          if (-not (Test-Path RimWorldFrontiers-1.7.zip)) { throw "Package archive was not created" }
       - name: Upload installable build
         uses: actions/upload-artifact@v4
         with:
-          name: RimWorldFrontiers-1.6
-          path: RimWorldFrontiers-1.6.zip
+          name: RimWorldFrontiers-1.7
+          path: RimWorldFrontiers-1.7.zip
           if-no-files-found: error
           retention-days: 30
