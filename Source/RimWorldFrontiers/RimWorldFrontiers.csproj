@@ -12,5 +12,7 @@
   <ItemGroup>
     <!-- RimWorld 1.7 reference assemblies; 1.7 runs on .NET 10 / Waylith. -->
     <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.*-*" />
+    <!-- Compile against the Harmony 3 API; RimWorld provides the runtime assembly. -->
+    <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.10" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
