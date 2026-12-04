@@ -6,10 +6,10 @@ using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using RimWorldFrontiers.Networking;
-using UnityEngine;
 using Verse;
 
 namespace RimWorldFrontiers.Sessions
@@ -102,6 +102,120 @@ namespace RimWorldFrontiers.Sessions
                 throw new InvalidOperationException("Trop d'instances RimWorld Frontiers sont déjà ouvertes (maximum : 16).");
             }
         }
+        // RimWorld 1.7 no longer exposes UnityEngine.PlayerPrefs through RimRef.
+        // Store per-process-slot settings in a small user-local file instead.
+        private static class LocalSettings
+        {
+            private static readonly object Sync = new object();
+            private static readonly string FilePath = BuildFilePath();
+            private static readonly Dictionary<string, string> Values = Load();
+
+            private static string BuildFilePath()
+            {
+                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(root))
+                    root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (string.IsNullOrWhiteSpace(root))
+                    root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+                string directory = Path.Combine(root, "RimWorldFrontiers", "Instance-" + LocalInstanceSlot.Slot.ToString(CultureInfo.InvariantCulture));
+                Directory.CreateDirectory(directory);
+                return Path.Combine(directory, "lobby-settings.txt");
+            }
+
+            private static Dictionary<string, string> Load()
+            {
+                Dictionary<string, string> loaded = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (!File.Exists(FilePath)) return loaded;
+                try
+                {
+                    foreach (string line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        int separator = line.IndexOf(':');
+                        if (separator <= 0 || separator == line.Length - 1) continue;
+                        string key = Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(0, separator)));
+                        string value = Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(separator + 1)));
+                        loaded[key] = value;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("[Frontiers] Could not read local lobby settings: " + ex.Message);
+                }
+                return loaded;
+            }
+
+            public static bool HasKey(string key)
+            {
+                lock (Sync) return Values.ContainsKey(key);
+            }
+
+            public static string GetString(string key, string fallback)
+            {
+                lock (Sync)
+                {
+                    string value;
+                    return Values.TryGetValue(key, out value) ? value : fallback;
+                }
+            }
+
+            public static int GetInt(string key, int fallback)
+            {
+                int value;
+                return int.TryParse(GetString(key, null), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : fallback;
+            }
+
+            public static void SetString(string key, string value)
+            {
+                lock (Sync)
+                {
+                    Values[key] = value ?? "";
+                    SaveLocked();
+                }
+            }
+
+            public static void SetInt(string key, int value)
+            {
+                SetString(key, value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            public static void DeleteKey(string key)
+            {
+                lock (Sync)
+                {
+                    Values.Remove(key);
+                    SaveLocked();
+                }
+            }
+
+            public static void Save()
+            {
+                lock (Sync) SaveLocked();
+            }
+
+            private static void SaveLocked()
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                    string temporaryPath = FilePath + ".tmp";
+                    List<string> lines = new List<string>(Values.Count);
+                    foreach (KeyValuePair<string, string> entry in Values)
+                    {
+                        string key = Convert.ToBase64String(Encoding.UTF8.GetBytes(entry.Key));
+                        string value = Convert.ToBase64String(Encoding.UTF8.GetBytes(entry.Value ?? ""));
+                        lines.Add(key + ":" + value);
+                    }
+                    File.WriteAllLines(temporaryPath, lines, Encoding.UTF8);
+                    File.Move(temporaryPath, FilePath, true);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("[Frontiers] Could not save local lobby settings: " + ex.Message);
+                }
+            }
+        }
+
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Dictionary<int,string> peerPlayers = new Dictionary<int,string>();
         private readonly Dictionary<int,LobbyConnectionEvent> peerEvents = new Dictionary<int,LobbyConnectionEvent>();
@@ -148,11 +262,11 @@ namespace RimWorldFrontiers.Sessions
             }
             if (string.IsNullOrEmpty(playerId)) playerId = Guid.NewGuid().ToString("N");
             if (string.IsNullOrEmpty(token)) token = Guid.NewGuid().ToString("N");
-            PlayerPrefs.SetString(IdKey, playerId);
-            PlayerPrefs.SetString(TokenKey, token);
-            PlayerPrefs.Save();
+            LocalSettings.SetString(IdKey, playerId);
+            LocalSettings.SetString(TokenKey, token);
+            LocalSettings.Save();
         }
-        public string PlayerName { get { return playerName; } set { playerName = Normalize(value); PlayerPrefs.SetString(NameKey, playerName); } }
+        public string PlayerName { get { return playerName; } set { playerName = Normalize(value); LocalSettings.SetString(NameKey, playerName); } }
         public string HostAddress { get { return hostAddress; } set { hostAddress = value ?? ""; } }
         public string ColonyName { get { return colonyName; } }
         public string Emblem { get { return emblem; } }
@@ -171,7 +285,7 @@ namespace RimWorldFrontiers.Sessions
         public bool IsConnected { get { Pump(); return connected; } }
         public bool IsConnecting { get { return connecting; } }
         public bool IsLocked { get { Pump(); return locked; } }
-        public bool HasLockedManifest { get { return PlayerPrefs.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(PlayerPrefs.GetString(SessionKey, "")); } }
+        public bool HasLockedManifest { get { return LocalSettings.GetInt(LockedKey, 0) == 1 && !string.IsNullOrEmpty(LocalSettings.GetString(SessionKey, "")); } }
         public IList<LobbyMember> Members { get { Pump(); return members.AsReadOnly(); } }
         public IList<LobbyConnectionEvent> ConnectionEvents { get { Pump(); return connectionEvents.AsReadOnly(); } }
         public bool CanLoadWorld { get { Pump(); if(!connected || !locked || members.Count<2) return false; for(int i=0;i<members.Count;i++) if(!members[i].Connected || !members[i].Ready) return false; return true; } }
@@ -198,7 +312,7 @@ namespace RimWorldFrontiers.Sessions
             local.PlayerName=Normalize(playerName); local.IsHost=true; local.Connected=true;
             ApplyLocalProfile(local);
             for (int i=0;i<members.Count;i++) { members[i].Ready=false; if(members[i].PlayerId!=playerId) members[i].Connected=false; }
-            ready=false; PlayerPrefs.SetInt(ReadyKey,0);
+            ready=false; LocalSettings.SetInt(ReadyKey,0);
             PersistManifest();
             host = new HostServer(IPAddress.Any,port);
             try
@@ -224,7 +338,7 @@ namespace RimWorldFrontiers.Sessions
             if(string.IsNullOrWhiteSpace(hostAddress)) throw new ArgumentException("Adresse de l'hôte requise.");
             connecting=true; error=null;
             if (!string.IsNullOrWhiteSpace(expectedSessionId)) sessionId = expectedSessionId;
-            PlayerPrefs.SetString(AddressKey, hostAddress.Trim()); PlayerPrefs.SetInt(PortKey, port); PlayerPrefs.Save();
+            LocalSettings.SetString(AddressKey, hostAddress.Trim()); LocalSettings.SetInt(PortKey, port); LocalSettings.Save();
             LanClient next=new LanClient(); client=next;
             try
             {
@@ -248,13 +362,13 @@ namespace RimWorldFrontiers.Sessions
         public void SetColonyProfile(string newName, string newEmblem, string newColor, string newMotto)
         {
             colonyName=NormalizeProfile(newName,24,"Nom de colonie"); emblem=NormalizeProfile(newEmblem,8,"Emblème"); colonyColor=NormalizeProfile(newColor,16,"Couleur"); motto=NormalizeProfile(newMotto,48,"Devise");
-            PlayerPrefs.SetString(ColonyKey,colonyName); PlayerPrefs.SetString(EmblemKey,emblem); PlayerPrefs.SetString(ColorKey,colonyColor); PlayerPrefs.SetString(MottoKey,motto); PlayerPrefs.Save();
+            LocalSettings.SetString(ColonyKey,colonyName); LocalSettings.SetString(EmblemKey,emblem); LocalSettings.SetString(ColorKey,colonyColor); LocalSettings.SetString(MottoKey,motto); LocalSettings.Save();
             LobbyMember local=Find(playerId); if(local!=null) { ApplyLocalProfile(local); local.Ready=false; ready=false; PersistManifest(); if(isHost) BroadcastSnapshot(); else SendClient(new LobbyPacket{Type="profile",PlayerId=playerId,ColonyName=colonyName,Emblem=emblem,Color=colonyColor,Motto=motto}); }
         }
         public void SetReady(bool value)
         {
             if(!locked) throw new InvalidOperationException("L'hôte doit d'abord verrouiller l'équipe.");
-            ready=value; PlayerPrefs.SetInt(ReadyKey,ready?1:0); PlayerPrefs.Save();
+            ready=value; LocalSettings.SetInt(ReadyKey,ready?1:0); LocalSettings.Save();
             LobbyMember local=Find(playerId); if(local!=null) local.Ready=ready;
             if(isHost) { PersistManifest(); BroadcastSnapshot(); } else SendClient(new LobbyPacket{Type="ready",PlayerId=playerId,Ready=ready});
         }
@@ -271,8 +385,8 @@ namespace RimWorldFrontiers.Sessions
         public void ForgetSavedLobby()
         {
             if (connected || connecting) throw new InvalidOperationException("Déconnectez-vous avant d'effacer le monde enregistré.");
-            PlayerPrefs.DeleteKey(SessionKey); PlayerPrefs.DeleteKey(RosterKey); PlayerPrefs.DeleteKey(LockedKey);
-            PlayerPrefs.Save(); sessionId=null; locked=false; members.Clear(); error=null;
+            LocalSettings.DeleteKey(SessionKey); LocalSettings.DeleteKey(RosterKey); LocalSettings.DeleteKey(LockedKey);
+            LocalSettings.Save(); sessionId=null; locked=false; members.Clear(); error=null;
         }
         private void PersistManifest()
         {
@@ -280,12 +394,12 @@ namespace RimWorldFrontiers.Sessions
             LobbyPacket manifest = new LobbyPacket { Type="manifest", SessionId=sessionId, Locked=locked };
             for(int i=0;i<members.Count;i++)
                 manifest.Members.Add(new LobbyMember { PlayerId=members[i].PlayerId, PlayerName=members[i].PlayerName, Connected=false, IsHost=members[i].IsHost, ColonyName=members[i].ColonyName, Emblem=members[i].Emblem, Color=members[i].Color, Motto=members[i].Motto, Ready=members[i].Ready });
-            PlayerPrefs.SetString(SessionKey, sessionId ?? "");
-            PlayerPrefs.SetString(RosterKey, Encode(manifest));
-            PlayerPrefs.SetInt(LockedKey, locked ? 1 : 0);
-            PlayerPrefs.SetString(AddressKey, hostAddress ?? "127.0.0.1");
-            PlayerPrefs.SetInt(PortKey, port);
-            PlayerPrefs.Save();
+            LocalSettings.SetString(SessionKey, sessionId ?? "");
+            LocalSettings.SetString(RosterKey, Encode(manifest));
+            LocalSettings.SetInt(LockedKey, locked ? 1 : 0);
+            LocalSettings.SetString(AddressKey, hostAddress ?? "127.0.0.1");
+            LocalSettings.SetInt(PortKey, port);
+            LocalSettings.Save();
         }
         public void Disconnect()
         {
@@ -300,22 +414,22 @@ namespace RimWorldFrontiers.Sessions
         private LobbyMember Find(string id) { return members.Find(m=>m.PlayerId==id); }
         private static string ReadStringSetting(string key, string legacyKey, string fallback)
         {
-            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key, fallback);
-            if (LocalInstanceSlot.Slot == 0 && PlayerPrefs.HasKey(legacyKey))
+            if (LocalSettings.HasKey(key)) return LocalSettings.GetString(key, fallback);
+            if (LocalInstanceSlot.Slot == 0 && LocalSettings.HasKey(legacyKey))
             {
-                string legacy = PlayerPrefs.GetString(legacyKey, fallback);
-                PlayerPrefs.SetString(key, legacy);
+                string legacy = LocalSettings.GetString(legacyKey, fallback);
+                LocalSettings.SetString(key, legacy);
                 return legacy;
             }
             return fallback;
         }
         private static int ReadIntSetting(string key, string legacyKey, int fallback)
         {
-            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetInt(key, fallback);
-            if (LocalInstanceSlot.Slot == 0 && PlayerPrefs.HasKey(legacyKey))
+            if (LocalSettings.HasKey(key)) return LocalSettings.GetInt(key, fallback);
+            if (LocalInstanceSlot.Slot == 0 && LocalSettings.HasKey(legacyKey))
             {
-                int legacy = PlayerPrefs.GetInt(legacyKey, fallback);
-                PlayerPrefs.SetInt(key, legacy);
+                int legacy = LocalSettings.GetInt(legacyKey, fallback);
+                LocalSettings.SetInt(key, legacy);
                 return legacy;
             }
             return fallback;
@@ -323,20 +437,20 @@ namespace RimWorldFrontiers.Sessions
         private static string StoredToken(string id)
         {
             string key = TokenKey + "." + id;
-            if (PlayerPrefs.HasKey(key)) return PlayerPrefs.GetString(key, "");
+            if (LocalSettings.HasKey(key)) return LocalSettings.GetString(key, "");
             if (LocalInstanceSlot.Slot == 0)
             {
                 string legacyKey = "Frontiers.Lobby.Token." + id;
-                if (PlayerPrefs.HasKey(legacyKey))
+                if (LocalSettings.HasKey(legacyKey))
                 {
-                    string legacy = PlayerPrefs.GetString(legacyKey, "");
-                    PlayerPrefs.SetString(key, legacy);
+                    string legacy = LocalSettings.GetString(legacyKey, "");
+                    LocalSettings.SetString(key, legacy);
                     return legacy;
                 }
             }
             return "";
         }
-        private static void StoreToken(string id,string value) { PlayerPrefs.SetString(TokenKey+"."+id,value??""); PlayerPrefs.Save(); }
+        private static void StoreToken(string id,string value) { LocalSettings.SetString(TokenKey+"."+id,value??""); LocalSettings.Save(); }
 
         public void Pump()
         {
@@ -496,7 +610,7 @@ namespace RimWorldFrontiers.Sessions
                     else if(p.Type=="welcome")
                     {
                         sessionId=p.SessionId; playerId=p.PlayerId; token=p.Token;
-                        PlayerPrefs.SetString(IdKey,playerId); PlayerPrefs.SetString(TokenKey,token); PlayerPrefs.Save();
+                        LocalSettings.SetString(IdKey,playerId); LocalSettings.SetString(TokenKey,token); LocalSettings.Save();
                         connecting=false; connected=true;
                         Log.Message("[Frontiers] Lobby handshake accepted. Session " + sessionId + ", player " + playerId + ".");
                         SendClient(new LobbyPacket{Type="profile",PlayerId=playerId,ColonyName=colonyName,Emblem=emblem,Color=colonyColor,Motto=motto});
@@ -505,7 +619,7 @@ namespace RimWorldFrontiers.Sessions
                     {
                         sessionId=p.SessionId; locked=p.Locked; members.Clear();
                         if(p.Members!=null) members.AddRange(p.Members);
-                        LobbyMember local=Find(playerId); if(local!=null) { ready=local.Ready; PlayerPrefs.SetInt(ReadyKey,ready?1:0); }
+                        LobbyMember local=Find(playerId); if(local!=null) { ready=local.Ready; LocalSettings.SetInt(ReadyKey,ready?1:0); }
                         PersistManifest();
                     }
                 }
